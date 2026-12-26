@@ -28,12 +28,17 @@
 #include "../../src/suble_qt/automation.h"
 #include "../../src/suble_qt/automation_dialog.h"
 #include "../../src/suble_qt/progress_dialog.h"
+#include "../../src/suble_qt/script_dialog.h"
+#include "../../src/suble_qt/style_editor_dialog.h"
 #include "../../src/suble_qt/screen_widget.h"
 #include "../../src/suble_qt/colours.h"
 #include "../../src/suble_qt/grid_delegate.h"
 #include "../../src/suble_qt/syntax_highlighter.h"
 #include "../../src/suble_qt/theme.h"
 
+#include <QDialogButtonBox>
+#include <QPlainTextEdit>
+#include <QValidator>
 #include <QAction>
 #include <QComboBox>
 #include <QTextLayout>
@@ -7259,6 +7264,109 @@ end)
 		automation::SetProgressWindowObserver(nullptr);
 		QCOMPARE(LineText(doc, 0), QString::fromUtf8("Ｈｉ"));
 		QVERIFY(log.contains("Processing line"));
+		Autoload(QString());
+	}
+
+	/// Run a macro that shows a dialog, doing `act` to the dialog when it opens; returns the text the
+	/// macro writes to the first line: what the dialog gave it
+	static QString RunDialogMacro(suble_qt::MainWindow &w, std::string const &macro, std::function<void(QDialog *)> act) {
+		suble_qt::automation::SetScriptDialogObserver([act](QDialog *dialog) {
+			QTimer::singleShot(0, dialog, [dialog, act] {
+				act(dialog);
+				if (dialog->isVisible()) dialog->reject();   // a check failed on the way: don't wait for a click
+			});
+		});
+		w.document().SetSelection({0}, 0);
+		w.RunMacro(macro);
+		suble_qt::automation::SetScriptDialogObserver(nullptr);
+		return LineText(w.document(), 0);
+	}
+
+	static QPushButton *DialogButton(QDialog *dialog, QString const &text) {
+		for (QPushButton *button : dialog->findChildren<QPushButton *>())
+			if (button->text() == text) return button;
+		return nullptr;
+	}
+
+	void automationScriptDialogsGiveBackWhatWasEntered() {
+		using namespace suble_qt;
+		QTemporaryDir dir;
+		QDir(dir.path()).mkpath("autoload");
+		// moc cannot read a raw string with the word "class" in it, so the script is a file of its own
+		QVERIFY(QFile::copy(QStringLiteral(SUBLE_SOURCE_ROOT "/tests/suble/automation/dialogs.lua"), dir.filePath("autoload/dialogs.lua")));
+		Autoload(dir.filePath("autoload"));
+		QVERIFY2(AutomationMessages().isEmpty(), qPrintable(AutomationMessages().join('\n')));
+		MainWindow w;
+		QVERIFY(w.OpenFile(WriteAss(dir)));
+		const QString initial = "|start|5|1.5|false|one|#FF0000|#11223344|a/b";
+
+		// with no buttons given, Aegisub's OK and Cancel; OK gives its (empty) label and what was entered
+		QString title;
+		QString got = RunDialogMacro(w, "automation/lua/dialogs/Plain", [&](QDialog *d) {
+			title = d->windowTitle();
+			auto edits = d->findChildren<QLineEdit *>();
+			// the edit, then the spin box's and the float edit's own line edits come in creation order
+			QLineEdit *edit = nullptr, *floatedit = nullptr;
+			for (QLineEdit *e : edits) {
+				if (e->text() == "start") edit = e;
+				if (e->text() == "1.5") floatedit = e;
+			}
+			QVERIFY(edit && floatedit);
+			QCOMPARE(edit->toolTip(), QString("an edit"));
+			edit->setText("changed");
+			// the float edit takes only numbers, as Aegisub's DoubleValidator
+			int pos = 0;
+			QString bad = "x";
+			QCOMPARE(floatedit->validator()->validate(bad, pos), QValidator::Invalid);
+			floatedit->setText("2.25");
+			auto spin = d->findChild<QSpinBox *>();
+			QCOMPARE(spin->minimum(), 0);
+			QCOMPARE(spin->maximum(), 10);
+			spin->setValue(7);
+			d->findChild<QCheckBox *>()->setChecked(true);
+			d->findChild<QComboBox *>()->setCurrentIndex(1);
+			// ColorButton has no Q_OBJECT, so findChildren would take every push button for one
+			QList<ColorButton *> colors;
+			for (QPushButton *button : d->findChildren<QPushButton *>())
+				if (auto *color = dynamic_cast<ColorButton *>(button)) colors << color;
+			QCOMPARE(colors.size(), 2);
+			colors[0]->setColor(agi::Color("#00FF00"));
+			d->findChild<QPlainTextEdit *>()->setPlainText("new");
+			// a label three rows tall is at least three of wxGridBagSizer's empty rows (20 each)
+			QVERIFY(d->findChild<QLabel *>()->minimumHeight() >= 60);
+			d->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok)->click();
+		});
+		QCOMPARE(title, QString("Plain"));   // the run's title, as Aegisub's ProgressSink::ShowDialog
+		QCOMPARE(got, QString("|changed|7|2.25|true|two|#00FF00|#11223344|new"));
+
+		// Cancel gives false; like every button it takes in what was entered, as Aegisub's do
+		got = RunDialogMacro(w, "automation/lua/dialogs/Plain", [](QDialog *d) {
+			d->findChild<QSpinBox *>()->setValue(9);
+			d->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Cancel)->click();
+		});
+		QCOMPARE(got, QString("false|start|9|1.5|false|one|#FF0000|#11223344|a/b"));
+		// so does Escape, which presses Cancel
+		got = RunDialogMacro(w, "automation/lua/dialogs/Plain", [](QDialog *d) { d->reject(); });
+		QCOMPARE(got, "false" + initial);
+
+		// the script's own buttons, in its order: the one pressed is given back by its label
+		got = RunDialogMacro(w, "automation/lua/dialogs/Own buttons", [](QDialog *d) {
+			QVERIFY(!d->findChild<QDialogButtonBox *>());
+			DialogButton(d, "Apply")->click();
+		});
+		QCOMPARE(got, "Apply" + initial);
+		// with no Cancel among them, Escape just closes it: false
+		got = RunDialogMacro(w, "automation/lua/dialogs/Own buttons", [](QDialog *d) { d->reject(); });
+		QCOMPARE(got, "false" + initial);
+
+		// button_ids: the "ok" one is the default and the "cancel" one gives false, also on Escape
+		got = RunDialogMacro(w, "automation/lua/dialogs/Ids", [](QDialog *d) {
+			QVERIFY(DialogButton(d, "Go")->isDefault());
+			d->reject();
+		});
+		QCOMPARE(got, "false" + initial);
+		got = RunDialogMacro(w, "automation/lua/dialogs/Ids", [](QDialog *d) { DialogButton(d, "Go")->click(); });
+		QCOMPARE(got, "Go" + initial);
 		Autoload(QString());
 	}
 };

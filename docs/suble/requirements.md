@@ -661,8 +661,18 @@ files, shared with it through `auto4_host.h`, so a script sees exactly what it s
 - **Bundled**: Aegisub's include files, and of its autoload scripts the ones that suit pages: Clean Tags,
   Strip tags, Add edgeblur and Make fullwidth. Kara-templater, karaoke auto-leadin and select overlaps
   are about karaoke and timing, which Suble does not have, and are left out.
-- *Later*: script dialogs (`aegisub.dialog.display`); export filters in File > Export, which are already
-  registered and listed; the Automation page of the options; hotkeys for macros.
+- **Script dialogs** (`aegisub.dialog.display`, Aegisub's `auto4_lua_dialog.cpp`): label, edit, intedit,
+  floatedit, textbox, dropdown, checkbox, color, coloralpha and alpha (an edit, as in Aegisub), with the
+  same fields and defaults, on Aegisub's grid (gaps of 4, every control at least 10 by 20 pixels a
+  column and a row, as scripts rely on), as small as the controls allow and not resizable. The dialog
+  has the run's title. With no buttons given it has OK and Cancel; with `button_ids` the buttons are in
+  the platform's order, the "ok", "yes" or "save" one pressed by Enter, and Escape presses the "close" or
+  "no" one, or else Cancel; without, they are a plain row in the script's order. Every button takes in
+  what was entered, Cancel too, and Cancel gives `false`. A floatedit with a step is a spin box,
+  without one an edit that takes only numbers in range, as Aegisub's validator. Colours are read by
+  libaegisub, as in Aegisub, so a colour with alpha is given in the ASS form (`&HAABBGGRR&`).
+- *Later*: export filters in File > Export, which are already registered and listed; the Automation
+  page of the options; hotkeys for macros.
 
 ### Packages
 

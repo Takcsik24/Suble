@@ -734,6 +734,7 @@ if qt6_dep.found()
         'src/suble_qt/automation.cpp',
         'src/suble_qt/automation_dialog.cpp',
         'src/suble_qt/progress_dialog.cpp',
+        'src/suble_qt/script_dialog.cpp',
         # Aegisub's subtitles object and aegisub.* functions for Lua, shared with it (auto4_host.h)
         'src/auto4_lua_api.cpp',
         'src/auto4_lua_assfile.cpp',

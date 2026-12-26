@@ -6,6 +6,7 @@
 #include "log_window.h"
 #include "paths.h"
 #include "progress_dialog.h"
+#include "script_dialog.h"
 
 #include "ass_dialogue.h"
 #include "ass_file.h"
@@ -334,6 +335,7 @@ struct RunSink {
 	agi::ProgressSink *ps;
 	int trace_level;
 	QWidget *window;
+	QString title;   ///< the run's, which its dialogs are titled with
 };
 
 RunSink *GetSink(lua_State *L, int idx) {
@@ -397,6 +399,16 @@ int LuaDebugOut(lua_State *L) {
 	// Top of stack is now a string to output
 	sink->ps->Log(check_string(L, 1));
 	return 0;
+}
+
+int LuaDisplayDialog(lua_State *L) {
+	RunSink *sink = GetSink(L, lua_upvalueindex(1));
+
+	ScriptDialog dlg(L, true); // magically creates the config dialog structure etc
+	dlg.Show(sink->window, sink->title);
+
+	// more magic: puts two values on stack: button pushed and table with control results
+	return dlg.LuaReadBack(L);
 }
 
 int LuaDisplayOpenDialog(lua_State *L) {
@@ -482,8 +494,8 @@ class LuaProgressSink {
 	RunSink sink_;
 
 public:
-	LuaProgressSink(lua_State *L, agi::ProgressSink *ps, QWidget *window, bool allow_config_dialog)
-	: L(L), sink_{ps, TraceLevel(), window} {
+	LuaProgressSink(lua_State *L, agi::ProgressSink *ps, QWidget *window, QString title, bool allow_config_dialog)
+	: L(L), sink_{ps, TraceLevel(), window, std::move(title)} {
 		auto ud = static_cast<RunSink **>(lua_newuserdata(L, sizeof(RunSink *)));
 		*ud = &sink_;
 
@@ -507,8 +519,8 @@ public:
 		set_field_to_closure<LuaDebugOut>(L, "log", -2);
 
 		if (allow_config_dialog) {
-			// aegisub.dialog.display comes with the script dialogs
 			lua_createtable(L, 0, 3);
+			set_field_to_closure<LuaDisplayDialog>(L, "display");
 			set_field_to_closure<LuaDisplayOpenDialog>(L, "open");
 			set_field_to_closure<LuaDisplaySaveDialog>(L, "save");
 			lua_setfield(L, -2, "dialog");
@@ -538,7 +550,7 @@ void LuaThreadedCall(lua_State *L, int nargs, int nresults, QString const &title
 	bool failed = false;
 	try {
 		RunInBackground(parent, title, [&](agi::ProgressSink *ps, QWidget *window) {
-			LuaProgressSink lps(L, ps, window, can_open_config);
+			LuaProgressSink lps(L, ps, window, title, can_open_config);
 
 			// Insert our error handler under the function to call
 			lua_pushcclosure(L, add_stack_trace, 0);
