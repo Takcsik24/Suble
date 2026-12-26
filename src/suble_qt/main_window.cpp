@@ -3305,10 +3305,11 @@ void MainWindow::BackupOnOpen(QString const &path) {
 }
 
 bool MainWindow::ExportFile(QString const &path, suble::ExportFormat format, std::vector<std::string> const &filters,
-                            std::string const &encoding, QString *error) {
+                            std::string const &encoding, QString *error,
+                            std::function<void(std::string const &name, AssFile &subs)> const &run_filter) {
 	auto fail = [&](QString const &why) { if (error) *error = why; return false; };
 	std::string bytes, err;
-	if (!suble::ExportBytes(doc_, format, filters, encoding, bytes, err)) return fail(QString::fromStdString(err));
+	if (!suble::ExportBytes(doc_, format, filters, encoding, bytes, err, run_filter)) return fail(QString::fromStdString(err));
 	QSaveFile file(path);
 	if (!file.open(QIODevice::WriteOnly)) return fail(file.errorString());
 	file.write(bytes.data(), static_cast<qint64>(bytes.size()));
@@ -3316,12 +3317,58 @@ bool MainWindow::ExportFile(QString const &path, suble::ExportFormat format, std
 	return true;
 }
 
-void MainWindow::ExportDialogRun() {
-	if (!WarnAbout(WarningsDialog::Moment::Export)) return;
+std::unique_ptr<ExportDialog> MainWindow::MakeExportDialog() {
 	QSettings settings;
 	const auto saved = settings.value("export/format", 0).toInt() == 1 ? suble::ExportFormat::Txt : suble::ExportFormat::Ass;
 	auto const &props = doc_.Ass().Properties;
-	ExportDialog dialog(props.export_filters, props.export_encoding, saved, this);
+	// The scripts' filters beside Suble's own, each with the settings panel its config function makes
+	// (Aegisub's AssExporter::DrawSettings, when the dialog opens)
+	ExportDialog::ScriptFilters scripts;
+	for (automation::ExportFilter *filter : automation::ExportFilterChain())
+		scripts.filters.push_back({filter->GetName(), filter->GetDescription(), filter->GetPriority(), true});
+	std::shared_ptr<automation::DocumentHost> host = MakeAutomationHost();
+	scripts.settings = [host](std::string const &name, QWidget *parent) -> QWidget * {
+		for (automation::ExportFilter *filter : automation::ExportFilterChain())
+			if (filter->GetName() == name) return filter->GetConfigDialogWindow(parent, *host);
+		return nullptr;
+	};
+	return std::make_unique<ExportDialog>(props.export_filters, props.export_encoding, saved, this, scripts);
+}
+
+bool MainWindow::ExportWith(ExportDialog &dialog, QString const &path, QString *error) {
+	// TransferDataFromWindow: what was entered in the filters' settings
+	for (automation::ExportFilter *filter : automation::ExportFilterChain()) filter->TransferFromWindow();
+	auto host = MakeAutomationHost();
+	// AssExporter::Export: each filter keeps its settings with the file, then runs on the copy
+	auto run_filter = [&](std::string const &name, AssFile &subs) {
+		for (automation::ExportFilter *filter : automation::ExportFilterChain()) {
+			if (filter->GetName() != name) continue;
+			filter->LoadSettings(*host);
+			filter->ProcessSubs(&subs, this, *host);
+			return;
+		}
+		throw agi::InternalError("Filter not found: " + name);
+	};
+	try {
+		return ExportFile(path, dialog.Format(), dialog.SelectedFilters(), dialog.Encoding(), error, run_filter);
+	}
+	catch (agi::UserCancelException const &) {
+		return true;   // the progress window has said what went wrong; nothing is written
+	}
+	catch (agi::Exception const &err) {
+		if (error) *error = QString::fromStdString(err.GetMessage());
+	}
+	catch (std::exception const &err) {
+		if (error) *error = QString::fromUtf8(err.what());
+	}
+	return false;
+}
+
+void MainWindow::ExportDialogRun() {
+	if (!WarnAbout(WarningsDialog::Moment::Export)) return;
+	QSettings settings;
+	auto dialog_ptr = MakeExportDialog();
+	ExportDialog &dialog = *dialog_ptr;
 	const bool accepted = dialog.exec() == QDialog::Accepted;
 	// Like Aegisub the choices are kept in the script (Export Filters / Export Encoding) even when cancelled
 	// for the filters; the encoding only when exporting. They are stored without an undo step.
@@ -3338,7 +3385,7 @@ void MainWindow::ExportDialogRun() {
 	const char *ext = txt ? ".txt" : ".ass";
 	if (!path.endsWith(ext, Qt::CaseInsensitive)) path += ext;
 	QString err;
-	if (!ExportFile(path, dialog.Format(), dialog.SelectedFilters(), dialog.Encoding(), &err))
+	if (!ExportWith(dialog, path, &err))
 		QMessageBox::warning(this, T("Error exporting subtitles"), err);
 }
 
@@ -4017,6 +4064,11 @@ void MainWindow::OpenOptions() {
 		dialog.SetBackupOnOpen(settings.value("autosave/backup", OptionsDialog::kDefaultBackupOn).toBool());
 		dialog.SetBackupPath(settings.value("path/backup",
 		                                    QString::fromLatin1(OptionsDialog::kDefaultBackupPath)).toString());
+		dialog.SetAutomationBasePath(automation::BasePath());
+		dialog.SetAutomationIncludePath(automation::IncludePath());
+		dialog.SetAutomationAutoloadPath(automation::AutoloadPath());
+		dialog.SetTraceLevel(automation::TraceLevel());
+		dialog.SetAutoreloadMode(automation::AutoreloadMode());
 	}
 	if (dialog.exec() == QDialog::Accepted) {
 		{
@@ -4048,6 +4100,14 @@ void MainWindow::OpenOptions() {
 			settings.setValue("autosave/every_change", dialog.AutosaveEveryChange());
 			settings.setValue("autosave/backup", dialog.BackupOnOpen());
 			settings.setValue("path/backup", dialog.BackupPath());
+			// Automation: the paths take effect as Aegisub's do, the autoload folders at the next start
+			// (Rescan Autoload Dir keeps the ones it started with), the include folders as each script
+			// loads, the trace level at the next run
+			settings.setValue("path/automation/base", dialog.AutomationBasePath());
+			settings.setValue("path/automation/include", dialog.AutomationIncludePath());
+			settings.setValue("path/automation/autoload", dialog.AutomationAutoloadPath());
+			settings.setValue("automation/trace_level", dialog.TraceLevel());
+			settings.setValue("automation/autoreload_mode", dialog.AutoreloadMode());
 		}
 		SetShowPagesInSlider(dialog.ShowPagesInSlider());
 		SetVisualToolsAutohide(dialog.VisualToolsAutohide());

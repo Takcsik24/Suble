@@ -1257,9 +1257,8 @@ static void TestExport() {
 
 	// Filters and encodings
 	auto filters = ExportFilters();
-	CHECK_EQ(filters.size(), (size_t)2);
-	CHECK(filters[1].name == "Fix Styles" && filters[1].available && filters[1].priority == -5000);
-	CHECK(!filters[0].available);
+	CHECK_EQ(filters.size(), (size_t)1);   // the scripts' filters (Clean Tags) come from Automation
+	CHECK(filters[0].name == "Fix Styles" && filters[0].available && filters[0].priority == -5000);
 	auto encodings = ExportEncodings();
 	CHECK(std::find(encodings.begin(), encodings.end(), std::string(kDefaultExportEncoding)) != encodings.end());
 

@@ -42,8 +42,11 @@ class QCloseEvent;
 class QDialog;
 class QTimer;
 
+class AssFile;
+
 namespace suble_qt {
 
+class ExportDialog;
 namespace automation {
 class DocumentHost;
 class LocalScriptManager;
@@ -229,7 +232,14 @@ public:
 	bool SaveFile(QString const &path, QString *error = nullptr);   ///< always a .suble project
 	/// Export Subtitles: write the document as ASS (with the filters, in order) or TXT, in the given encoding.
 	bool ExportFile(QString const &path, suble::ExportFormat format, std::vector<std::string> const &filters,
-	                std::string const &encoding, QString *error = nullptr);
+	                std::string const &encoding, QString *error = nullptr,
+	                std::function<void(std::string const &name, AssFile &subs)> const &run_filter = {});
+	/// The Export dialog for this document, with the Automation scripts' filters and their settings
+	/// (made by their config functions), as Export Subtitles opens it. The tests use it.
+	std::unique_ptr<ExportDialog> MakeExportDialog();
+	/// Export with what the dialog says, its scripts' settings taken in; false and `error` on failure.
+	/// A script filter that fails or is cancelled writes nothing and is no error, as in Aegisub.
+	bool ExportWith(ExportDialog &dialog, QString const &path, QString *error = nullptr);
 	bool NewDocument();
 	/// Add image files as pages (embedded in the project), in natural file name order.
 	bool OpenImages(QStringList const &paths, QString *error = nullptr);

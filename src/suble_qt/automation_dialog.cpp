@@ -201,8 +201,8 @@ QString AutomationDialog::InfoText() const {
 		info << T("Features provided by script:\n");
 		for (auto *macro : script->GetMacros())
 			info << automation::Tf("    Macro: %s (%s)", macro->Display().toStdString(), macro->Name());
-		for (auto const &filter : script->GetFilters())
-			info << automation::Tf("    Export filter: %s", filter.name);
+		for (auto *filter : script->GetFilters())
+			info << automation::Tf("    Export filter: %s", filter->GetName());
 	}
 	return info.join('\n');
 }

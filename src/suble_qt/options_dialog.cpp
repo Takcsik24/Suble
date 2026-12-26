@@ -65,6 +65,7 @@ OptionsDialog::OptionsDialog(int scroll_step, bool soft_line_break, QWidget *par
 	add_page("Interface", BuildInterfacePage(soft_line_break));
 	add_page("Colors", BuildColoursPage());
 	add_page("Backup", BuildBackupPage());
+	add_page("Automation", BuildAutomationPage());
 	pages->setCurrentRow(0);
 	connect(pages, &QListWidget::currentRowChanged, stack, &QStackedWidget::setCurrentIndex);
 
@@ -526,6 +527,52 @@ QStringList OptionsDialog::ColourNames() const { return colour_values_.keys(); }
 
 void OptionsDialog::SetHighlightCurrentPage(bool on) { highlight_page_->setChecked(on); }
 bool OptionsDialog::HighlightCurrentPage() const { return highlight_page_->isChecked(); }
+
+QWidget *OptionsDialog::BuildAutomationPage() {
+	// Aegisub's Automation page (preferences.cpp)
+	auto *page = new QWidget;
+	auto *layout = new QVBoxLayout(page);
+	auto *general = new QGroupBox(T("General"));
+	auto *form = new QFormLayout(general);
+	layout->addWidget(general);
+	layout->addStretch(1);
+
+	automation_base_ = new QLineEdit(QStringLiteral("?data/automation/"));
+	automation_base_->setObjectName("automationBase");
+	form->addRow(T("Base path"), automation_base_);
+	automation_include_ = new QLineEdit(QStringLiteral("?user/automation/include/|?data/automation/include/"));
+	automation_include_->setObjectName("automationInclude");
+	form->addRow(T("Include path"), automation_include_);
+	automation_autoload_ = new QLineEdit(QStringLiteral("?user/automation/autoload/|?data/automation/autoload/"));
+	automation_autoload_->setObjectName("automationAutoload");
+	form->addRow(T("Auto-load path"), automation_autoload_);
+
+	trace_level_ = new QComboBox;
+	trace_level_->setObjectName("automationTraceLevel");
+	for (const char *level : {"0: Fatal", "1: Error", "2: Warning", "3: Hint", "4: Debug", "5: Trace"})
+		trace_level_->addItem(T(level));
+	trace_level_->setCurrentIndex(3);
+	form->addRow(T("Trace level"), trace_level_);
+
+	autoreload_ = new QComboBox;
+	autoreload_->setObjectName("automationAutoreload");
+	for (const char *mode : {"No scripts", "Subtitle-local scripts", "Global autoload scripts", "All scripts"})
+		autoreload_->addItem(T(mode));
+	autoreload_->setCurrentIndex(1);
+	form->addRow(T("Autoreload on Export"), autoreload_);
+	return page;
+}
+
+void OptionsDialog::SetAutomationBasePath(QString const &path) { automation_base_->setText(path); }
+QString OptionsDialog::AutomationBasePath() const { return automation_base_->text(); }
+void OptionsDialog::SetAutomationIncludePath(QString const &path) { automation_include_->setText(path); }
+QString OptionsDialog::AutomationIncludePath() const { return automation_include_->text(); }
+void OptionsDialog::SetAutomationAutoloadPath(QString const &path) { automation_autoload_->setText(path); }
+QString OptionsDialog::AutomationAutoloadPath() const { return automation_autoload_->text(); }
+void OptionsDialog::SetTraceLevel(int level) { trace_level_->setCurrentIndex(std::clamp(level, 0, 5)); }
+int OptionsDialog::TraceLevel() const { return trace_level_->currentIndex(); }
+void OptionsDialog::SetAutoreloadMode(int mode) { autoreload_->setCurrentIndex(std::clamp(mode, 0, 3)); }
+int OptionsDialog::AutoreloadMode() const { return autoreload_->currentIndex(); }
 
 QWidget *OptionsDialog::BuildBackupPage() {
 	// Aegisub's Backup page: Automatic Save and Automatic Backup.

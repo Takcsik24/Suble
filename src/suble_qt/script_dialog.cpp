@@ -322,21 +322,13 @@ void ScriptDialog::Show(QWidget *parent, QString const &title) {
 		QMetaObject::invokeMethod(qApp, [&] { ShowOnGui(parent, title); }, Qt::BlockingQueuedConnection);
 }
 
-void ScriptDialog::ShowOnGui(QWidget *parent, QString const &title) {
-	// ProgressSink::ShowDialog: a dialog with the run's title over the progress window, and the
-	// contents 5 pixels in from its edges
-	Dialog w(parent);
-	w.setWindowTitle(title);
-	auto *s = new QVBoxLayout(&w);
-	s->setContentsMargins(5, 5, 5, 5);
-	s->setSpacing(0);
-
+QLayout *ScriptDialog::CreateGrid() {
 	// LuaDialog::CreateWindow: the controls on a grid with gaps of 4, every control at least as big as
 	// wxGridBagSizer's empty cells (10 by 20) times the columns and rows it spans, as scripts rely on
 	auto *grid = new QGridLayout;
 	grid->setSpacing(4);
 	const QSize empty_cell(10, 20);
-	std::vector<std::function<void()>> transfer_from_window;   // the validators' TransferDataFromWindow
+	transfer_from_window_.clear();
 
 	for (auto &c : controls_) {
 		QWidget *widget = nullptr;
@@ -352,14 +344,14 @@ void ScriptDialog::ShowOnGui(QWidget *parent, QString const &title) {
 		}
 		case Control::Edit: {
 			auto *edit = new QLineEdit(QString::fromStdString(c.text));
-			transfer_from_window.push_back([edit, control] { control->text = edit->text().toStdString(); });
+			transfer_from_window_.push_back([edit, control] { control->text = edit->text().toStdString(); });
 			widget = edit;
 			break;
 		}
 		case Control::Textbox: {
 			auto *edit = new QPlainTextEdit(QString::fromStdString(c.text));
 			edit->setMinimumHeight(30);
-			transfer_from_window.push_back([edit, control] { control->text = edit->toPlainText().toStdString(); });
+			transfer_from_window_.push_back([edit, control] { control->text = edit->toPlainText().toStdString(); });
 			widget = edit;
 			break;
 		}
@@ -367,7 +359,7 @@ void ScriptDialog::ShowOnGui(QWidget *parent, QString const &title) {
 			auto *spin = new QSpinBox;
 			spin->setRange(c.int_min, c.int_max);
 			spin->setValue(c.int_value);
-			transfer_from_window.push_back([spin, control] { control->int_value = spin->value(); });
+			transfer_from_window_.push_back([spin, control] { control->int_value = spin->value(); });
 			widget = spin;
 			break;
 		}
@@ -381,13 +373,13 @@ void ScriptDialog::ShowOnGui(QWidget *parent, QString const &title) {
 				spin->setRange(c.double_min, c.double_max);
 				spin->setSingleStep(c.step);
 				spin->setValue(c.double_value);
-				transfer_from_window.push_back([spin, control] { control->double_value = spin->value(); });
+				transfer_from_window_.push_back([spin, control] { control->double_value = spin->value(); });
 				widget = spin;
 			}
 			else {
 				auto *edit = new QLineEdit(DoubleText(c.double_value));
 				edit->setValidator(new DoubleValidator(c.double_min, c.double_max, edit));
-				transfer_from_window.push_back([edit, control] {
+				transfer_from_window_.push_back([edit, control] {
 					std::string str = edit->text().replace(DecimalSeparator(), '.').toStdString();
 					agi::util::try_parse(str, &control->double_value);
 				});
@@ -399,7 +391,7 @@ void ScriptDialog::ShowOnGui(QWidget *parent, QString const &title) {
 			auto *combo = new QComboBox;
 			for (auto const &item : c.items) combo->addItem(QString::fromStdString(item));
 			combo->setCurrentIndex(combo->findText(QString::fromStdString(c.text)));
-			transfer_from_window.push_back([combo, control] {
+			transfer_from_window_.push_back([combo, control] {
 				if (combo->currentIndex() >= 0) control->text = combo->currentText().toStdString();
 			});
 			widget = combo;
@@ -408,7 +400,7 @@ void ScriptDialog::ShowOnGui(QWidget *parent, QString const &title) {
 		case Control::Checkbox: {
 			auto *check = new QCheckBox(QString::fromStdString(c.label));
 			check->setChecked(c.bool_value);
-			transfer_from_window.push_back([check, control] { control->bool_value = check->isChecked(); });
+			transfer_from_window_.push_back([check, control] { control->bool_value = check->isChecked(); });
 			widget = check;
 			break;
 		}
@@ -418,7 +410,7 @@ void ScriptDialog::ShowOnGui(QWidget *parent, QString const &title) {
 			auto *button = new ColorButton(c.color, nullptr, c.kind == Control::ColorAlpha);
 			button->setMinimumSize(50 * c.width + 6, 10 * c.height + 6);
 			button->setMaximumSize(QWIDGETSIZE_MAX, QWIDGETSIZE_MAX);
-			transfer_from_window.push_back([button, control] { control->color = button->color(); });
+			transfer_from_window_.push_back([button, control] { control->color = button->color(); });
 			widget = button;
 			break;
 		}
@@ -431,7 +423,31 @@ void ScriptDialog::ShowOnGui(QWidget *parent, QString const &title) {
 		                       std::max(minsize.height(), empty_cell.height() * c.height));
 		grid->addWidget(widget, c.y, c.x, c.height, c.width, flags);
 	}
-	s->addLayout(grid);
+	return grid;
+}
+
+QWidget *ScriptDialog::CreateWindow(QWidget *parent) {
+	auto *window = new QWidget(parent);
+	auto *layout = new QVBoxLayout(window);
+	layout->setContentsMargins(0, 0, 0, 0);
+	layout->addLayout(CreateGrid());
+	return window;
+}
+
+void ScriptDialog::TransferFromWindow() {
+	for (auto const &transfer : transfer_from_window_) transfer();
+}
+
+void ScriptDialog::ShowOnGui(QWidget *parent, QString const &title) {
+	// ProgressSink::ShowDialog: a dialog with the run's title over the progress window, and the
+	// contents 5 pixels in from its edges
+	Dialog w(parent);
+	w.setWindowTitle(title);
+	auto *s = new QVBoxLayout(&w);
+	s->setContentsMargins(5, 5, 5, 5);
+	s->setSpacing(0);
+
+	s->addLayout(CreateGrid());
 
 	if (use_buttons_) {
 		if (buttons_.empty()) {
@@ -443,9 +459,9 @@ void ScriptDialog::ShowOnGui(QWidget *parent, QString const &title) {
 		QPointer<QPushButton> cancel_button;
 		QPointer<QPushButton> default_button;   // SetDefault: what Enter presses
 		auto make_button = [&](QPushButton *button, int id, int button_pushed) {
-			QObject::connect(button, &QPushButton::clicked, &w, [&w, this, button_pushed, &transfer_from_window] {
+			QObject::connect(button, &QPushButton::clicked, &w, [&w, this, button_pushed] {
 				this->button_pushed_ = button_pushed;
-				for (auto const &transfer : transfer_from_window) transfer();
+				TransferFromWindow();
 				w.done(0);
 			});
 			button->setAutoDefault(false);

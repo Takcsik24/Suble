@@ -18,6 +18,7 @@
 
 struct lua_State;
 class QDialog;
+class QLayout;
 class QWidget;
 
 namespace suble_qt::automation {
@@ -52,6 +53,11 @@ public:
 
 	/// Show it modally (call it from the script's thread; the window is made on the GUI thread)
 	void Show(QWidget *parent, QString const &title);
+	/// The controls on their grid, in a panel of their own (LuaDialog::CreateWindow without buttons):
+	/// an export filter's settings in the Export dialog. GUI thread.
+	QWidget *CreateWindow(QWidget *parent);
+	/// Take in what was entered in the panel (wxWindow::TransferDataFromWindow). GUI thread.
+	void TransferFromWindow();
 	/// Put the pressed button (with buttons) and the table of values on the stack; returns how many
 	int LuaReadBack(lua_State *L);
 
@@ -64,7 +70,10 @@ public:
 private:
 	void ShowOnGui(QWidget *parent, QString const &title);
 
+	QLayout *CreateGrid();
+
 	std::vector<Control> controls_;
+	std::vector<std::function<void()>> transfer_from_window_;   ///< the validators' TransferFromWindow
 	std::vector<std::pair<int, std::string>> buttons_;
 	bool use_buttons_;
 	int button_pushed_ = -1;

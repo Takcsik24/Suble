@@ -595,7 +595,7 @@ No timecodes exist, so animated tags have no meaning.
 
 All Aegisub preferences kept except audio-related ones.
 
-Page order as in Aegisub, without the audio pages: General, Screen (was Video), Interface, Backup, and later Interface > Colours, Interface > Hotkeys, Automation and Advanced.
+Page order as in Aegisub, without the audio pages: General, Screen (was Video), Interface, Colours, Backup, Automation, and later Interface > Hotkeys and Advanced.
 
 General page: Show main toolbar; Automatically load linked files (Never / Always / Ask — for Suble the linked page images of a project, and the default is Always, not Aegisub's Ask, because the pages are the content); Undo Levels; Recently Used Lists > Files. Not kept: Check for updates on startup (Suble has no updater); Save UI state in subtitles files (Suble saves `.suble` projects, which carry the editor's state in the project itself, and its only ASS output is Export, which — like Aegisub's own AssExporter — writes a copy of the script, and `AssFile`'s copy constructor does not carry ProjectProperties, so no exported script has an `[Aegisub Project Garbage]` section to gate). Toolbar Icon Size, which the main toolbar takes up as soon as it changes, as Aegisub's toolbars do; the Find/Replace limit waits for Find/Replace; the Default styles sub-page waits for new files to take a style catalog.
 
@@ -671,8 +671,19 @@ files, shared with it through `auto4_host.h`, so a script sees exactly what it s
   what was entered, Cancel too, and Cancel gives `false`. A floatedit with a step is a spin box,
   without one an edit that takes only numbers in range, as Aegisub's validator. Colours are read by
   libaegisub, as in Aegisub, so a colour with alpha is given in the ASS form (`&HAABBGGRR&`).
-- *Later*: export filters in File > Export, which are already registered and listed; the Automation
-  page of the options; hotkeys for macros.
+- **Export filters** (Aegisub's `LuaExportFilter`, `AssExportFilterChain` and `AssExporter`): a
+  script's `register_filter` puts its filter in File > Export beside Suble's own Fix Styles, ordered by
+  priority (highest first, then in the order they came), a name already taken becoming "Name (1)"; it
+  leaves when its script is unloaded. Clean Tags is the bundled script's. A filter with a config function
+  has its settings beside the list, made by that function when the dialog opens and shown while the
+  filter is checked. On Export each filter keeps its settings with the open file (Aegisub's "Automation
+  Settings", which it does not write into the file either, so they last for the session) and runs, in
+  the list's order, behind the progress window on the copy that is written. A filter that fails or is
+  cancelled writes nothing.
+- **Options > Automation** (Aegisub's page): Base path, Include path, Auto-load path, Trace level
+  (0: Fatal to 5: Trace) and Autoreload on Export, with Aegisub's defaults. The autoload folders take
+  effect at the next start, as in Aegisub; Autoreload on Export is kept and, as in Aegisub, used nowhere.
+- *Later*: hotkeys for macros, with Interface > Hotkeys (Aegisub gives macros none by default).
 
 ### Packages
 

@@ -86,6 +86,20 @@ public:
 	QString BackupPath() const;
 	QLineEdit *backupPathEdit() const { return backup_path_; }
 	QPushButton *backupPathBrowse() const { return backup_browse_; }
+	/// Aegisub's Automation page: "Path/Automation/Base", "Path/Automation/Include" and
+	/// "Path/Automation/Autoload", "Automation/Trace Level" (0 to 5) and "Automation/Autoreload Mode"
+	/// (0 to 3; Aegisub keeps it and uses it nowhere, and so does Suble)
+	void SetAutomationBasePath(QString const &path);
+	QString AutomationBasePath() const;
+	void SetAutomationIncludePath(QString const &path);
+	QString AutomationIncludePath() const;
+	void SetAutomationAutoloadPath(QString const &path);
+	QString AutomationAutoloadPath() const;
+	void SetTraceLevel(int level);
+	int TraceLevel() const;
+	void SetAutoreloadMode(int mode);
+	int AutoreloadMode() const;
+	QComboBox *traceLevelBox() const { return trace_level_; }
 	/// Suble's own: whether the window itself is dark or light (dark by default).
 	void SetThemeMode(theme::Mode mode);
 	theme::Mode ThemeMode() const;
@@ -203,6 +217,7 @@ private:
 	QWidget *BuildInterfacePage(bool soft_line_break);
 	QWidget *BuildColoursPage();
 	QWidget *BuildBackupPage();
+	QWidget *BuildAutomationPage();
 	void PickColour(QString const &name);
 	void ShowTheme();   ///< put the chosen theme's colours on the swatches
 	void BrowseInto(QLineEdit *edit);
@@ -232,6 +247,11 @@ private:
 	QCheckBox *autosave_change_ = nullptr;
 	QCheckBox *backup_enable_ = nullptr;
 	QLineEdit *backup_path_ = nullptr;
+	QLineEdit *automation_base_ = nullptr;
+	QLineEdit *automation_include_ = nullptr;
+	QLineEdit *automation_autoload_ = nullptr;
+	QComboBox *trace_level_ = nullptr;
+	QComboBox *autoreload_ = nullptr;
 	QPushButton *backup_browse_ = nullptr;
 	QComboBox *theme_ = nullptr;
 	QComboBox *colour_theme_ = nullptr;

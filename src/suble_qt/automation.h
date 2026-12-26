@@ -46,6 +46,7 @@ QString AutoloadPath();   ///< "?user/automation/autoload/|?data/automation/auto
 QString IncludePath();    ///< "?user/automation/include/|?data/automation/include/"
 QString BasePath();       ///< "?data/automation/"
 int TraceLevel();         ///< 3
+int AutoreloadMode();     ///< 1; kept as Aegisub keeps it, and like Aegisub used nowhere
 
 /// The document and editor a macro works on (Aegisub's agi::Context, as Automation4::Host has it).
 /// Safe to call from the thread a macro runs on: what needs the GUI is done on the GUI thread.
@@ -131,15 +132,55 @@ private:
 	bool has_isactive_ = false;
 };
 
-/// An export filter a script registered (Aegisub's LuaExportFilter). Listed now; run by File > Export
-/// once that takes Automation filters.
-struct ExportFilterInfo {
-	std::string name;
-	std::string description;
-	int priority = 0;
-	bool has_config = false;
-	int ref = 0;
+/// An export filter a script registered (Aegisub's LuaExportFilter and its ExportFilter base): File >
+/// Export lists it, makes its settings panel from its config function and runs it on the copy of the
+/// subtitles it writes.
+class ExportFilter {
+public:
+	ExportFilter(lua_State *L, Script *script);
+	~ExportFilter();
+	ExportFilter(ExportFilter const &) = delete;
+	ExportFilter &operator=(ExportFilter const &) = delete;
+
+	/// Unique among the filters, as AssExportFilterChain::Register makes it ("name (1)" for a second)
+	std::string const &GetName() const { return name_; }
+	std::string const &GetDescription() const { return description_; }
+	int GetPriority() const { return priority_; }
+	Script *Owner() const { return script_; }
+
+	/// The settings panel for the Export dialog, or null for a filter with no config function
+	/// (GetConfigDialogWindow): the config function makes it from the subtitles, and the settings kept
+	/// with the file since the last export fill it in.
+	QWidget *GetConfigDialogWindow(QWidget *parent, DocumentHost &host);
+	/// Take in what was entered in the panel
+	void TransferFromWindow();
+	/// Keep the panel's settings with the file, as the export does before running the filter
+	void LoadSettings(DocumentHost &host);
+	/// Run it on `subs`, a copy, behind the progress window. Throws agi::UserCancelException when it
+	/// failed or was cancelled.
+	void ProcessSubs(AssFile *subs, QWidget *parent, DocumentHost &host);
+
+	static int LuaRegister(lua_State *L);
+
+private:
+	friend struct ExportFilterChainAccess;
+	std::string GetScriptSettingsIdentifier() const;
+	void PushFunction(const char *which) const;
+
+	lua_State *L;
+	Script *script_;
+	std::string name_;
+	std::string description_;
+	int priority_ = 0;
+	bool has_config_ = false;
+	int ref_ = 0;
+	std::unique_ptr<class ScriptDialog> config_dialog_;
 };
+
+/// Every export filter the loaded scripts registered, in Aegisub's order (AssExportFilterChain): highest
+/// priority first, and in the order they came among equals. Suble's own filters (Fix Styles) are not in
+/// it, but their names are kept free.
+std::vector<ExportFilter *> ExportFilterChain();
 
 /// One script file (Aegisub's LuaScript).
 class Script {
@@ -160,11 +201,11 @@ public:
 	bool GetLoadedState() const { return L != nullptr; }
 	std::vector<std::string> const &GetWarnings() const { return warnings_; }
 	std::vector<Macro *> GetMacros() const;
-	std::vector<ExportFilterInfo> const &GetFilters() const { return filters_; }
+	std::vector<ExportFilter *> GetFilters() const;
 
 	// Used by the registration functions the script calls while it loads
 	void RegisterMacro(std::unique_ptr<Macro> macro);
-	void RegisterFilter(ExportFilterInfo filter) { filters_.push_back(std::move(filter)); }
+	void RegisterFilter(std::unique_ptr<ExportFilter> filter);
 	static Script *GetScriptObject(lua_State *L);
 
 private:
@@ -178,7 +219,7 @@ private:
 	std::string name_, description_, author_, version_;
 	std::vector<std::string> warnings_;
 	std::vector<std::unique_ptr<Macro>> macros_;
-	std::vector<ExportFilterInfo> filters_;
+	std::vector<std::unique_ptr<ExportFilter>> filters_;
 };
 
 /// Make a script for a file: a Lua script for .lua and .moon (Aegisub's ScriptFactory::CreateFromFile

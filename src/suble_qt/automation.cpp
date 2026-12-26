@@ -17,7 +17,9 @@
 #include "options.h"
 
 #include "suble/document.h"
+#include "suble/export.h"
 
+#include <libaegisub/ass/string_codec.h>
 #include <libaegisub/exception.h>
 #include <libaegisub/format.h>
 #include <libaegisub/fs.h>
@@ -600,6 +602,7 @@ QString BasePath() {
 	return QSettings().value("path/automation/base", QStringLiteral("?data/automation/")).toString();
 }
 int TraceLevel() { return QSettings().value("automation/trace_level", 3).toInt(); }
+int AutoreloadMode() { return QSettings().value("automation/autoreload_mode", 1).toInt(); }
 
 void LogError(QString const &message) { Queue(message, true); }
 void LogWarning(QString const &message) { Queue(message, false); }
@@ -924,15 +927,59 @@ bool Macro::IsActive(DocumentHost &host) {
 	return result;
 }
 
-// ---- Export filters, registered now and listed ---------------------------------------------------
+// ---- Export filters (Aegisub's LuaExportFilter, ExportFilter and AssExportFilterChain) -------------
 
 namespace {
-int LuaRegisterFilter(lua_State *L) {
-	ExportFilterInfo filter;
-	filter.name = check_string(L, 1);
-	filter.description = get_string_or_default(L, 2);
-	filter.priority = lua_tointeger(L, 3);
+std::mutex &ChainMutex() {
+	static std::mutex mutex;
+	return mutex;
+}
+std::vector<ExportFilter *> &Chain() {
+	static std::vector<ExportFilter *> chain;
+	return chain;
+}
+}
 
+struct ExportFilterChainAccess {
+	static void Register(ExportFilter *filter) {
+		std::lock_guard<std::mutex> lock(ChainMutex());
+		auto &chain = Chain();
+		auto taken = [&](std::string const &name) {
+			for (auto const &builtin : suble::ExportFilters())
+				if (builtin.name == name) return true;
+			return std::any_of(chain.begin(), chain.end(), [&](ExportFilter *f) { return f->name_ == name; });
+		};
+		int filter_copy = 1;
+		std::string name = filter->name_;
+		// Find a unique name
+		while (taken(name))
+			name = agi::format("%s (%d)", filter->name_, filter_copy++);
+		filter->name_ = name;
+
+		// Look for place to insert
+		auto pos = chain.begin();
+		while (pos != chain.end() && (*pos)->priority_ >= filter->priority_) ++pos;
+		chain.insert(pos, filter);
+	}
+
+	static void Unregister(ExportFilter *filter) {
+		std::lock_guard<std::mutex> lock(ChainMutex());
+		auto &chain = Chain();
+		chain.erase(std::remove(chain.begin(), chain.end(), filter), chain.end());
+	}
+};
+
+std::vector<ExportFilter *> ExportFilterChain() {
+	std::lock_guard<std::mutex> lock(ChainMutex());
+	return Chain();
+}
+
+ExportFilter::ExportFilter(lua_State *L, Script *script)
+: L(L)
+, script_(script)
+, name_(check_string(L, 1))
+, description_(get_string_or_default(L, 2))
+, priority_(lua_tointeger(L, 3)) {
 	if (!lua_isfunction(L, 4))
 		error(L, "The filter processing function must be a function");
 
@@ -947,15 +994,131 @@ int LuaRegisterFilter(lua_State *L) {
 	// store config function
 	push_value(L, "config");
 	lua_pushvalue(L, 5);
-	filter.has_config = lua_isfunction(L, -1);
+	has_config_ = lua_isfunction(L, -1);
 	lua_rawset(L, -3);
 
 	// store the table in the registry
-	filter.ref = luaL_ref(L, LUA_REGISTRYINDEX);
+	ref_ = luaL_ref(L, LUA_REGISTRYINDEX);
+}
 
-	Script::GetScriptObject(L)->RegisterFilter(std::move(filter));
+ExportFilter::~ExportFilter() {
+	ExportFilterChainAccess::Unregister(this);
+	luaL_unref(L, LUA_REGISTRYINDEX, ref_);
+}
+
+int ExportFilter::LuaRegister(lua_State *L) {
+	Script *script = Script::GetScriptObject(L);
+	auto filter = std::make_unique<ExportFilter>(L, script);
+	ExportFilterChainAccess::Register(filter.get());
+	script->RegisterFilter(std::move(filter));
 	return 0;
 }
+
+void ExportFilter::PushFunction(const char *function) const {
+	lua_rawgeti(L, LUA_REGISTRYINDEX, ref_);
+	push_value(L, function);
+	lua_rawget(L, -2);
+	lua_remove(L, -2);
+}
+
+std::string ExportFilter::GetScriptSettingsIdentifier() const {
+	return agi::ass::inline_string_encode(GetName());
+}
+
+QWidget *ExportFilter::GetConfigDialogWindow(QWidget *parent, DocumentHost &host) {
+	// GenerateConfigDialog
+	config_dialog_.reset();
+	if (!has_config_)
+		return nullptr;
+
+	LuaStackcheck stackcheck(L);
+	host.ReadSelection();
+	Automation4::SetHost(L, &host);
+
+	PushFunction("config");
+
+	// prepare function call
+	auto subsobj = new Automation4::LuaAssFile(L, &host.Ass());
+	// stored options
+	lua_newtable(L); // TODO, nothing for now
+
+	// do call
+	int err = lua_pcall(L, 2, 1, 0);
+	subsobj->ProcessingComplete();
+
+	if (err) {
+		host.Warn(agi::format(Tr("Runtime error in Lua config dialog function:\n%s").c_str(), get_string_or_default(L, -1)));
+		lua_pop(L, 1); // remove error message
+		return nullptr;
+	}
+
+	// Create config dialogue from table on top of stack
+	try {
+		config_dialog_ = std::make_unique<ScriptDialog>(L, false);
+	}
+	catch (error_tag const &) {
+		// a table that is no dialog: Lua's error message is on the stack
+		host.Warn(agi::format(Tr("Runtime error in Lua config dialog function:\n%s").c_str(), get_string_or_default(L, -1)));
+		lua_pop(L, 1);
+	}
+	lua_pop(L, 1); // the dialog table
+	stackcheck.check_stack(0);
+	if (!config_dialog_) return nullptr;
+
+	// ExportFilter::GetConfigDialogWindow: the settings kept with the file since the last export
+	auto const &settings = host.Ass().Properties.automation_settings;
+	auto it = settings.find(GetScriptSettingsIdentifier());
+	if (it != settings.end() && !it->second.empty())
+		config_dialog_->Unserialise(it->second);
+	return config_dialog_->CreateWindow(parent);
+}
+
+void ExportFilter::TransferFromWindow() {
+	if (config_dialog_) config_dialog_->TransferFromWindow();
+}
+
+void ExportFilter::LoadSettings(DocumentHost &host) {
+	// Aegisub keeps them in the file's properties without an undo step, and does not write them out
+	if (config_dialog_)
+		host.Ass().Properties.automation_settings[GetScriptSettingsIdentifier()] = config_dialog_->Serialise();
+}
+
+void ExportFilter::ProcessSubs(AssFile *subs, QWidget *parent, DocumentHost &host) {
+	LuaStackcheck stackcheck(L);
+	// Aegisub leaves the host as the config function left it; the document's is what a filter sees
+	host.ReadSelection();
+	Automation4::SetHost(L, &host);
+
+	PushFunction("run");
+	stackcheck.check_stack(1);
+
+	// The entire point of an export filter is to modify the file, but
+	// setting undo points makes no sense
+	auto subsobj = new Automation4::LuaAssFile(L, subs, true);
+	assert(lua_isuserdata(L, -1));
+	stackcheck.check_stack(2);
+
+	// config
+	if (has_config_ && config_dialog_) {
+		int results_produced = config_dialog_->LuaReadBack(L);
+		assert(results_produced == 1);
+		(void) results_produced;
+	} else {
+		// no config so put an empty table instead
+		lua_newtable(L);
+	}
+	assert(lua_istable(L, -1));
+	stackcheck.check_stack(3);
+
+	try {
+		LuaThreadedCall(L, 2, 0, QString::fromStdString(GetName()), parent, false);
+		stackcheck.check_stack(0);
+		subsobj->ProcessingComplete();
+	}
+	catch (agi::UserCancelException const &) {
+		subsobj->Cancel();
+		throw;
+	}
 }
 
 // ---- Script (Aegisub's LuaScript) ----------------------------------------------------------------
@@ -990,6 +1153,14 @@ void Script::RegisterMacro(std::unique_ptr<Macro> macro) {
 		}
 	}
 	macros_.push_back(std::move(macro));
+}
+
+void Script::RegisterFilter(std::unique_ptr<ExportFilter> filter) { filters_.push_back(std::move(filter)); }
+
+std::vector<ExportFilter *> Script::GetFilters() const {
+	std::vector<ExportFilter *> ret;
+	for (auto const &filter : filters_) ret.push_back(filter.get());
+	return ret;
 }
 
 Script *Script::GetScriptObject(lua_State *L) {
@@ -1061,7 +1232,7 @@ void Script::Create() {
 	lua_createtable(L, 0, 14);
 
 	set_field<Macro::LuaRegister>(L, "register_macro");
-	set_field<LuaRegisterFilter>(L, "register_filter");
+	set_field<ExportFilter::LuaRegister>(L, "register_filter");
 	Automation4::FillApi(L);
 
 	// store aegisub table to globals
@@ -1133,8 +1304,7 @@ void Script::Destroy() {
 	if (!L) return;
 
 	macros_.clear();
-	for (auto const &filter : filters_) luaL_unref(L, LUA_REGISTRYINDEX, filter.ref);
-	filters_.clear();
+	filters_.clear();   // each leaves the export filter chain
 
 	lua_close(L);
 	L = nullptr;

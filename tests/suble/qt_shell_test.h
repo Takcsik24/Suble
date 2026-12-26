@@ -2933,7 +2933,7 @@ private Q_SLOTS:
 		QStringList page_titles;
 		for (int i = 0; i < d.findChild<QListWidget *>("optionsPages")->count(); ++i)
 			page_titles << d.findChild<QListWidget *>("optionsPages")->item(i)->text();
-		QCOMPARE(page_titles, (QStringList{"General", "Screen", "Interface", "Colors", "Backup"}));
+		QCOMPARE(page_titles, (QStringList{"General", "Screen", "Interface", "Colors", "Backup", "Automation"}));
 		QCOMPARE(d.DefaultZoomIndex(), 3);   // 50%
 		QCOMPARE(d.WheelAction(0), 7);   // plain wheel scrolls the pages
 		QCOMPARE(d.WheelAction(1), 2);   // Ctrl zooms, as in Aegisub
@@ -3351,7 +3351,7 @@ private Q_SLOTS:
 		QStringList pages;
 		auto *list = d.findChild<QListWidget *>("optionsPages");
 		for (int i = 0; i < list->count(); ++i) pages << list->item(i)->text();
-		QCOMPARE(pages, (QStringList{"General", "Screen", "Interface", "Colors", "Backup"}));
+		QCOMPARE(pages, (QStringList{"General", "Screen", "Interface", "Colors", "Backup", "Automation"}));
 		// Aegisub's syntax and grid colours are all there, with its own values
 		QCOMPARE(d.Colour("Subtitle/Syntax/Tags"), QColor(90, 90, 90));
 		QCOMPARE(d.Colour("Subtitle Grid/Header"), QColor(165, 207, 231));
@@ -3664,17 +3664,17 @@ private Q_SLOTS:
 		QCOMPARE(d.windowTitle(), QString("Export"));
 		QCOMPARE(d.formatBox()->count(), 2);
 		QCOMPARE(d.encodingBox()->currentText(), QString("Unicode (UTF-8)"));
-		QCOMPARE(d.filterList()->count(), 2);
-		QCOMPARE(d.filterList()->item(0)->text(), QString("Clean Tags"));
-		QCOMPARE(d.filterList()->item(1)->text(), QString("Fix Styles"));
+		// with no scripts loaded, only Suble's own filter (the scripts' are in automationExportFilters...)
+		QCOMPARE(d.filterList()->count(), 1);
+		QCOMPARE(d.filterList()->item(0)->text(), QString("Fix Styles"));
 		QCOMPARE(d.SelectedFiltersText(), std::string("Fix Styles"));
 		d.selectNoneButton()->click();
 		QCOMPARE(d.SelectedFiltersText(), std::string());
 		d.selectAllButton()->click();
-		QCOMPARE(d.SelectedFiltersText(), std::string("Fix Styles"));   // Clean Tags is not available yet
-		d.filterList()->setCurrentRow(1);
+		QCOMPARE(d.SelectedFiltersText(), std::string("Fix Styles"));
+		d.filterList()->setCurrentRow(0);
 		QVERIFY(d.descriptionBox()->toPlainText().contains("Fixes styles"));
-		d.moveUpButton()->click();
+		d.moveUpButton()->click();   // the first can go no higher
 		QCOMPARE(d.filterList()->item(0)->text(), QString("Fix Styles"));
 		QVERIFY(d.filterList()->isEnabled());
 		d.formatBox()->setCurrentIndex(1);
@@ -7368,5 +7368,100 @@ end)
 		got = RunDialogMacro(w, "automation/lua/dialogs/Ids", [](QDialog *d) { DialogButton(d, "Go")->click(); });
 		QCOMPARE(got, "Go" + initial);
 		Autoload(QString());
+	}
+
+	static QListWidgetItem *FilterItem(suble_qt::ExportDialog &d, QString const &name) {
+		for (int i = 0; i < d.filterList()->count(); ++i)
+			if (d.filterList()->item(i)->text() == name) return d.filterList()->item(i);
+		return nullptr;
+	}
+
+	void automationExportFiltersRunOnTheExport() {
+		using namespace suble_qt;
+		QTemporaryDir dir;
+		QDir(dir.path()).mkpath("autoload");
+		QVERIFY(QFile::copy(QStringLiteral(SUBLE_SOURCE_ROOT "/tests/suble/automation/filters.lua"), dir.filePath("autoload/filters.lua")));
+		QVERIFY(QFile::copy(QStringLiteral(SUBLE_SOURCE_ROOT "/automation/autoload/cleantags-autoload.lua"), dir.filePath("autoload/cleantags-autoload.lua")));
+		AutomationMessages().clear();
+		Autoload(dir.filePath("autoload"));
+		QVERIFY2(AutomationMessages().isEmpty(), qPrintable(AutomationMessages().join('\n')));
+
+		MainWindow w;
+		QVERIFY(w.OpenFile(WriteAssWithTags(dir, "{\\b1}{\\i1}Hi")));
+		const std::string before = w.document().ScriptText();
+
+		// the scripts' filters beside Fix Styles, by priority, a second "Prefix" made "Prefix (1)"
+		auto d = w.MakeExportDialog();
+		QStringList names;
+		for (int i = 0; i < d->filterList()->count(); ++i) names << d->filterList()->item(i)->text();
+		QCOMPARE(names, (QStringList{"Prefix", "Prefix (1)", "Clean Tags", "Fail", "Fix Styles"}));
+		d->filterList()->setCurrentRow(0);
+		QCOMPARE(d->descriptionBox()->toPlainText(), QString("Puts a word before each line"));
+
+		// a filter with a config function has its settings beside the list, shown while it is checked
+		QGroupBox *settings = d->settingsBox("Prefix");
+		QVERIFY(settings);
+		QVERIFY(!d->settingsBox("Clean Tags"));
+		d->show();
+		QVERIFY(!settings->isVisible());
+		FilterItem(*d, "Prefix")->setCheckState(Qt::Checked);
+		QVERIFY(settings->isVisible());
+		settings->findChild<QLineEdit *>()->setText("Yo ");
+		FilterItem(*d, "Clean Tags")->setCheckState(Qt::Checked);
+		FilterItem(*d, "Fix Styles")->setCheckState(Qt::Unchecked);
+
+		// the export runs them in the list's order on a copy: the file changes, the document does not
+		const QString out = dir.filePath("out.ass");
+		QString err;
+		QVERIFY2(w.ExportWith(*d, out, &err), qPrintable(err));
+		QFile f(out);
+		QVERIFY(f.open(QIODevice::ReadOnly));
+		const QString written = QString::fromUtf8(f.readAll());
+		QVERIFY2(written.contains(",Yo {\\b1\\i1}Hi"), qPrintable(written));
+		QCOMPARE(w.document().ScriptText(), before);
+		d.reset();
+
+		// the settings are kept with the file for the next export, as Aegisub keeps them
+		d = w.MakeExportDialog();
+		QCOMPARE(d->settingsBox("Prefix")->findChild<QLineEdit *>()->text(), QString("Yo "));
+		d.reset();
+
+		// a filter that fails says so in the progress window, and nothing is written
+		QString log;
+		CloseProgressWhenDone(&log);
+		d = w.MakeExportDialog();
+		FilterItem(*d, "Fail")->setCheckState(Qt::Checked);
+		const QString failed = dir.filePath("failed.ass");
+		QVERIFY(w.ExportWith(*d, failed, &err));
+		automation::SetProgressWindowObserver(nullptr);
+		QVERIFY2(log.contains("filter broke"), qPrintable(log));
+		QVERIFY(!QFile::exists(failed));
+		d.reset();
+
+		// the manager lists them with the script, and they go when the script does
+		QVERIFY2(static_cast<AutomationDialog *>(w.AutomationManager())->InfoText().contains("Total scripts loaded: 2"),
+		         qPrintable(static_cast<AutomationDialog *>(w.AutomationManager())->InfoText()));
+		Autoload(QString());
+		QVERIFY(automation::ExportFilterChain().empty());
+		d = w.MakeExportDialog();
+		QCOMPARE(d->filterList()->count(), 1);
+	}
+
+	void automationOptionsPage() {
+		using namespace suble_qt;
+		// Aegisub's defaults
+		OptionsDialog d(3, false);
+		QCOMPARE(d.AutomationBasePath(), QString("?data/automation/"));
+		QCOMPARE(d.AutomationIncludePath(), QString("?user/automation/include/|?data/automation/include/"));
+		QCOMPARE(d.AutomationAutoloadPath(), QString("?user/automation/autoload/|?data/automation/autoload/"));
+		QCOMPARE(d.TraceLevel(), 3);
+		QCOMPARE(d.traceLevelBox()->count(), 6);
+		QCOMPARE(d.traceLevelBox()->itemText(0), T("0: Fatal"));
+		QCOMPARE(d.AutoreloadMode(), 1);
+		// the trace level is what aegisub.debug.out writes up to
+		QSettings().setValue("automation/trace_level", 5);
+		QCOMPARE(automation::TraceLevel(), 5);
+		QSettings().remove("automation/trace_level");
+		QCOMPARE(automation::TraceLevel(), 3);
 	}
 };
