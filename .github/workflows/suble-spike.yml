@@ -59,8 +59,11 @@ jobs:
                    icons/hicolor/scalable/apps/io.github.takcsik24.Suble.svg; do
             test -e "$share/$f" || { echo "not installed: $f"; exit 1; }
           done
-          # nothing of Aegisub's comes with it
-          if find suble-install -name 'aegisub*' | grep .; then echo "the suble tag installed Aegisub's files"; exit 1; fi
+          # nothing of Aegisub's comes with it, apart from Automation's include folder, which scripts reach as
+          # the "aegisub" module (require "aegisub.util") and so has to keep its name
+          if find suble-install -name 'aegisub*' -not -path '*/suble/automation/include/aegisub' | grep .; then
+            echo "the suble tag installed Aegisub's files"; exit 1
+          fi
           desktop-file-validate $share/applications/io.github.takcsik24.Suble.desktop
           appstreamcli validate --no-net $share/metainfo/io.github.takcsik24.Suble.metainfo.xml
           # the installed program knows where its data is
