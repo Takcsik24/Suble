@@ -58,6 +58,7 @@
 #define NOMINMAX   // std::max and std::clamp below
 #endif
 #include <windows.h>
+#undef CreateWindow   // windows.h's macro, which would rename ScriptDialog::CreateWindow (wx undefines it too)
 #endif
 
 extern "C" {
