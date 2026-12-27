@@ -85,6 +85,12 @@ LIBRARIES = [
          how='Linked into suble.exe, as part of Aegisub\'s Lua support (libaegisub/lua/modules/lpeg.c), which '
              'scripts reach as the "re" module.',
          texts=[SPDX + '/MIT.txt']),
+    # Windows only, as Aegisub ships it; packages/suble/win/get-dependencycontrol.ps1 fetches this release
+    dict(name='DependencyControl', version='0.9.1', licence='MIT License',
+         how='Windows only, as Aegisub ships it: in the portable copy, and in the installer as the '
+             '"Automation Scripts > Modules > DependencyControl" component of the Full installation. It '
+             'brings dkjson, whose MIT notice is in its own file.',
+         texts=[GH + '/TypesettingTools/DependencyControl/v0.9.1/LICENSE']),
 ]
 
 # Qt's own third-party code, by the folder of its qt_attribution.json in qtbase. Qt says to acknowledge

@@ -3,7 +3,7 @@ name: Suble headless spike
 # Suble checks: baseline build and tests, headless Lua host, core tests. Runs on master, the Suble branches and by hand. Separate from Aegisub's own CI (ci.yml).
 on:
   push:
-    branches: [ master, claude/headless-spike, claude/suble-core, claude/render-spike, claude/core-document, claude/qt-shell, claude/qt-documents, claude/qt-pages, claude/qt-export, claude/qt-fit-width, claude/qt-placeholders, claude/qt-script-dialogs, claude/qt-tags, claude/qt-spell, claude/qt-language, claude/qt-options, claude/qt-options-general, claude/qt-edit-box, claude/win-version-defaults, claude/bubbles, claude/warnings, claude/visual-tools, claude/bubble-shapes, claude/find-sort, claude/detached-screen, claude/toolbar-icons, claude/packaging, claude/rename, claude/artwork, claude/linux-packages, claude/slider-ticks, claude/dark-palette, claude/window-icons, claude/clip-handles, claude/automation, claude/automation-dialogs, claude/automation-export ]
+    branches: [ master, claude/headless-spike, claude/suble-core, claude/render-spike, claude/core-document, claude/qt-shell, claude/qt-documents, claude/qt-pages, claude/qt-export, claude/qt-fit-width, claude/qt-placeholders, claude/qt-script-dialogs, claude/qt-tags, claude/qt-spell, claude/qt-language, claude/qt-options, claude/qt-options-general, claude/qt-edit-box, claude/win-version-defaults, claude/bubbles, claude/warnings, claude/visual-tools, claude/bubble-shapes, claude/find-sort, claude/detached-screen, claude/toolbar-icons, claude/packaging, claude/rename, claude/artwork, claude/linux-packages, claude/slider-ticks, claude/dark-palette, claude/window-icons, claude/clip-handles, claude/automation, claude/automation-dialogs, claude/automation-export, claude/depctrl ]
   workflow_dispatch:
 
 permissions:
@@ -206,6 +206,10 @@ jobs:
           # the same script as `meson compile suble-win-portable`, with the start check: the program
           # must stay up for 3 seconds, checked before the portable config is written
           powershell -ExecutionPolicy Bypass -File packages/suble/win/create-portable.ps1 build . x64 -StartCheck
+          # DependencyControl in its automation folder, as Aegisub's portable copy carries it
+          foreach ($f in 'automation\include\l0\DependencyControl.moon', 'automation\autoload\l0.DependencyControl.Toolbox.moon') {
+            if (!(Test-Path (Join-Path build/suble-portable $f))) { throw "not in the portable copy: $f" }
+          }
 
       - name: Build the installer and check it installs, starts and uninstalls
         run: |
@@ -232,6 +236,18 @@ jobs:
           Start-Sleep -Seconds 2
           if (Test-Path (Join-Path $dir 'suble.exe')) { throw 'the uninstaller left suble.exe behind' }
           if (Test-Path 'HKLM:\SOFTWARE\Classes\Suble.Project.1') { throw 'the uninstaller left the file type behind' }
+          # DependencyControl: never in the program folder, and only the Full installation puts it in the
+          # user's automation folder, as Aegisub's installer does; the uninstaller takes it away again
+          $depctrl = Join-Path $env:APPDATA 'Suble\Suble\automation\include\l0\DependencyControl.moon'
+          if (Test-Path $depctrl) { throw 'the Standard installation put DependencyControl in the user folder' }
+          $p = Start-Process $setup.FullName -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/TYPE=full', "/DIR=$dir", '/LOG=build\install-full.log' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "the Full installation failed ($($p.ExitCode)); see install-full.log" }
+          if (!(Test-Path $depctrl)) { throw 'the Full installation did not put DependencyControl in the user folder' }
+          if (Test-Path (Join-Path $dir 'automation\include\l0')) { throw 'DependencyControl went into the program folder' }
+          $u = Start-Process (Join-Path $dir 'unins000.exe') -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait -PassThru
+          if ($u.ExitCode -ne 0) { throw "the uninstaller failed ($($u.ExitCode))" }
+          Start-Sleep -Seconds 2
+          if (Test-Path $depctrl) { throw 'the uninstaller left DependencyControl behind' }
 
       # The installer, as Aegisub's CI uploads its own
       - uses: actions/upload-artifact@v4

@@ -706,10 +706,17 @@ icon as its corner logo), and the About picture at 1x and 2x.
   own types, opening in Suble only when nothing else opens it already, and runs the VC++ runtime.
   Automation is installed as Aegisub's `fragment_automation.iss` installs it: the include files with the
   program, read-only, and the bundled macros as the "Automation Scripts > Bundled macros" component.
-  Left out from Aegisub's: the karaoke and timing macros, the demos and DependencyControl, codecs, the
-  update checker, `installer_config.json` and the migration from old Aegisub installations.
+  DependencyControl as Aegisub's DEPCTRL build carries it, but its latest release (0.9.1; Aegisub's
+  script pins 0.8.1), fetched from TypesettingTools' releases and checked by its version marker
+  (`packages/suble/win/get-dependencycontrol.ps1`): the "Automation Scripts > Modules > DependencyControl"
+  component, which only the Full installation has, installed into the user's automation folder
+  (`%APPDATA%\Suble\Suble\automation`, Suble's `?user`) with Aegisub's clean-up of its old state files.
+  Left out from Aegisub's: the karaoke and timing macros, the demos, codecs, the update checker,
+  `installer_config.json` and the migration from old Aegisub installations.
 - **Automation files**: every package carries Aegisub's `automation/include` and the bundled autoload
   scripts in `automation/` beside the other data (`?data/automation`), as Aegisub's packages do.
+  DependencyControl only on Windows, as Aegisub ships it: in the installer (above) and in the portable
+  copy's `automation` folder, which is its user folder too.
 - **Linux**, `meson install --tags suble`: the program into `bin`, its data into `share/suble`
   (Aegisub's `P_DATA`), a desktop entry, metainfo, hicolor icons and a MIME type for `.suble`, under the
   ID `io.github.takcsik24.Suble`. An installed copy takes its dictionaries from `/usr/share/hunspell`, as

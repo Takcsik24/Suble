@@ -1,7 +1,8 @@
 ﻿; Suble's installer, made from Aegisub's: packages/win_installer/aegisub3.iss and the fragments it
-; includes, with Suble's names and files. What Aegisub's has and Suble's does not: the automation scripts
-; and DependencyControl (Suble runs no scripts yet), the video codecs, the update checker, the
-; installer_config.json for the first start, and the migration from old Aegisub installations.
+; includes, with Suble's names and files, built as aegisub_depctrl.iss builds it (with DependencyControl).
+; What Aegisub's has and Suble's does not: the karaoke and timing macros and the demos, the video codecs,
+; the update checker, the installer_config.json for the first start, and the migration from old Aegisub
+; installations.
 ;
 ; Built by packages/suble/win/create-installer.ps1 (meson compile suble-win-installer), which stages
 ; the program as the portable copy has it and passes BUILD_ROOT and SOURCE_ROOT.
@@ -143,6 +144,9 @@ Name: "custom"; Description: "Custom installation"; Flags: iscustom
 Name: "main"; Description: "Main Files"; Types: full compact custom basic; Flags: fixed
 Name: "macros"; Description: "Automation Scripts"; Types: full basic
 Name: "macros\bundled"; Description: "Bundled macros"; Types: full basic
+; as Aegisub's DEPCTRL build: only the Full installation has it
+Name: "macros\modules"; Description: "Modules"; Types: full
+Name: "macros\modules\depctrl"; Description: "DependencyControl"; Types: full
 Name: "dictionaries"; Description: "Spellcheck Dictionaries"; Types: full basic
 Name: "dictionaries\en_US"; Description: "English (US)"; Types: full basic
 Name: "translations"; Description: "Suble Translations"; Types: full basic
@@ -160,6 +164,24 @@ Source: "{#STAGED_DIR}\*"; DestDir: {app}; Excludes: "\config.ini,\portable.txt,
 ; and the bundled macros as their own component
 Source: "{#STAGED_DIR}\automation\include\*"; DestDir: {app}\automation\include; Flags: ignoreversion overwritereadonly uninsremovereadonly recursesubdirs createallsubdirs; Attribs: readonly; Components: main
 Source: "{#STAGED_DIR}\automation\autoload\*"; DestDir: {app}\automation\autoload; Flags: ignoreversion overwritereadonly uninsremovereadonly; Attribs: readonly; Components: macros\bundled
+; DependencyControl into the user's automation folder (?user\automation, which is Qt's app data folder,
+; %APPDATA%\Suble\Suble), where it can update itself and the scripts it manages, as Aegisub puts it into
+; %APPDATA%\Aegisub\automation
+DestDir: {userappdata}\Suble\Suble\automation; Source: {#DEPS_DIR}\DependencyControl\automation\*; Flags: ignoreversion recursesubdirs createallsubdirs; Components: macros\modules\depctrl
+
+; Aegisub's: DependencyControl's own state and the old helper modules it no longer uses, which would
+; stand in for the ones it brings now
+[InstallDelete]
+Type: files; Name: "{userappdata}\Suble\Suble\l0.UpdateFeed_*.json"
+Type: files; Name: "{userappdata}\Suble\Suble\DependencyControl.json"
+Type: files; Name: "{userappdata}\Suble\Suble\Nudge.json"
+Type: files; Name: "{userappdata}\Suble\Suble\PasteAILines.json"
+Type: files; Name: "{userappdata}\Suble\Suble\ASSWipe.json"
+Type: files; Name: "{userappdata}\Suble\Suble\automation\include\DM\DownloadManager.dll"
+Type: files; Name: "{userappdata}\Suble\Suble\automation\include\BM\BadMutex.dll"
+Type: files; Name: "{userappdata}\Suble\Suble\automation\include\PT\PreciseTimer.dll"
+
+[Files]
 Source: "{#STAGED_DIR}\dictionaries\catalog.json"; DestDir: {app}\dictionaries; Flags: ignoreversion; Components: main
 Source: "{#STAGED_DIR}\dictionaries\en_US.*"; DestDir: {app}\dictionaries; Flags: ignoreversion; Components: dictionaries\en_US
 Source: "{#STAGED_DIR}\dictionaries\README_en_US.txt"; DestDir: {app}\dictionaries; Flags: ignoreversion; Components: dictionaries\en_US
