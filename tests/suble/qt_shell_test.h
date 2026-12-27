@@ -501,6 +501,36 @@ private Q_SLOTS:
 		QCOMPARE(w.document().LineCount(), lines + 2);
 	}
 
+	void visualToolsLeaveCommentedLinesAlone() {
+		// Aegisub's tools work on displayed lines only (VisualToolBase::IsDisplayed: not a comment), so a
+		// commented line shows no feature and can't be grabbed, as Merge Drawings' commented originals
+		QTemporaryDir dir;
+		MainWindow w;
+		w.resize(1200, 800);
+		QVERIFY(w.OpenFile(WriteAssNoBubbles(dir)));
+		QVERIFY(w.OpenImages(WriteImages(dir, 1, 400, 600)));
+		w.AddBubble(*suble::FindShape("rounded"));
+		const int bubble = w.document().ActiveRow();
+		w.actionByName("visual/drag")->setChecked(true);
+		const auto handles = [&] { return w.screen()->CurrentToolMarks().empty() ? size_t(0) : w.screen()->CurrentToolMarks().front().handles.size(); };
+		const size_t shown = handles();
+		QVERIFY(shown >= 1);
+		const QPointF at = w.visualTools().LinePosition(*w.document().Line(bubble));
+
+		w.document().Edit();
+		w.document().Line(bubble)->Comment = true;
+		w.document().Commit("comment", suble::DocumentChange::Kind::LineText, {bubble});
+		QCOMPARE(handles(), shown - 1);
+		w.document().SetSelection({}, -1);
+		QVERIFY(!w.visualTools().Press(0, at, at));   // nothing else is there to grab
+
+		// a commented active line has no clip to draw, as Aegisub's active_line is null then
+		w.document().SetSelection({bubble}, bubble);
+		w.actionByName("visual/vector_clip")->setChecked(true);
+		QVERIFY(w.screen()->CurrentToolMarks().empty() || w.screen()->CurrentToolMarks().front().handles.empty());
+		QVERIFY(!w.visualTools().Press(0, at, at));
+	}
+
 	void dragToolMovesABubbleWithItsText() {
 		QTemporaryDir dir;
 		MainWindow w;

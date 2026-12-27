@@ -145,7 +145,7 @@ int VisualTools::LineAt(size_t page, QPointF point) const {
 	int marker = -1, box_hit = -1;
 	for (int row = 0, rows = doc_.LineCount(); row < rows; ++row) {
 		AssDialogue const *line = doc_.Line(row);
-		if (!line || doc_.PageOfLine(row) != page) continue;
+		if (!line || line->Comment || doc_.PageOfLine(row) != page) continue;   // VisualToolBase::IsDisplayed
 		if (QLineF(LinePosition(*line), point).length() <= kGrabRadius) marker = row;
 		if (auto const box = suble::ReadBubble(*line))
 			if (point.x() >= box->x && point.x() <= box->x + box->width &&
@@ -160,7 +160,7 @@ bool VisualTools::Press(size_t page, QPointF point, QPointF view) {
 	if (tool_ == Tool::Scale) {
 		const int row = doc_.ActiveRow();
 		AssDialogue const *line = row >= 0 ? doc_.Line(row) : nullptr;
-		if (!line) return false;
+		if (!line || line->Comment) return false;
 		const auto box = suble::ReadBubble(*line);
 		start_scale_x_ = box ? box->width : 100;
 		start_scale_y_ = box ? box->height : 100;
@@ -183,7 +183,7 @@ bool VisualTools::Press(size_t page, QPointF point, QPointF view) {
 	if (tool_ == Tool::RotateZ || tool_ == Tool::RotateXY) {
 		const int row = doc_.ActiveRow();
 		AssDialogue const *line = row >= 0 ? doc_.Line(row) : nullptr;
-		if (!line) return false;
+		if (!line || line->Comment) return false;
 		row_ = row;
 		dragging_ = true;
 		const QPointF pivot = PivotOf(*line);
@@ -211,7 +211,7 @@ bool VisualTools::Press(size_t page, QPointF point, QPointF view) {
 	if (tool_ == Tool::Clip) {
 		const int row = doc_.ActiveRow();
 		AssDialogue const *line = row >= 0 ? doc_.Line(row) : nullptr;
-		if (!line) return false;
+		if (!line || line->Comment) return false;
 		row_ = row;
 		dragging_ = true;
 		bool inverse = false;
@@ -233,14 +233,14 @@ bool VisualTools::Press(size_t page, QPointF point, QPointF view) {
 
 	if (tool_ == Tool::Perspective) {
 		const int row = doc_.ActiveRow();
-		if (row < 0 || doc_.PageOfLine(row) != page) return false;
+		if (row < 0 || doc_.Line(row)->Comment || doc_.PageOfLine(row) != page) return false;
 		row_ = row;
 		return PressPerspective(point);
 	}
 
 	if (tool_ == Tool::VectorClip) {
 		const int row = doc_.ActiveRow();
-		if (row < 0 || doc_.PageOfLine(row) != page) return false;
+		if (row < 0 || doc_.Line(row)->Comment || doc_.PageOfLine(row) != page) return false;
 		row_ = row;
 		RefreshSpline();
 		dragging_ = PressVectorClip(point);
@@ -377,13 +377,13 @@ bool VisualTools::DoubleClick(size_t page, QPointF point) {
 	// active line under the mouse, and the commit is called "positioning".
 	if (tool_ == Tool::Perspective) {
 		const int active = doc_.ActiveRow();
-		if (active < 0 || doc_.PageOfLine(active) != page) return false;
+		if (active < 0 || doc_.Line(active)->Comment || doc_.PageOfLine(active) != page) return false;
 		return DoubleClickPerspective(point);
 	}
 	if (tool_ != Tool::Drag) return false;
 	const int active = doc_.ActiveRow();
 	AssDialogue *line = active >= 0 ? doc_.Line(active) : nullptr;
-	if (!line || doc_.PageOfLine(active) != page) return false;
+	if (!line || line->Comment || doc_.PageOfLine(active) != page) return false;
 	const auto pos = PositionOf(*line);
 	const QPointF delta = point - pos.value_or(QPointF(0, 0));
 
@@ -746,20 +746,20 @@ VisualTools::Marks VisualTools::MarksFor(size_t page) const {
 	const int active = doc_.ActiveRow();
 	if (tool_ == Tool::VectorClip) {
 		AssDialogue const *line = active >= 0 ? doc_.Line(active) : nullptr;
-		if (!line || doc_.PageOfLine(active) != page) return marks;
+		if (!line || line->Comment || doc_.PageOfLine(active) != page) return marks;
 		AddVectorClipShapes(marks);
 		return marks;
 	}
 	if (tool_ == Tool::Perspective) {
 		AssDialogue const *line = active >= 0 ? doc_.Line(active) : nullptr;
-		if (!line || doc_.PageOfLine(active) != page) return marks;
+		if (!line || line->Comment || doc_.PageOfLine(active) != page) return marks;
 		AddPerspectiveShapes(marks);
 		return marks;
 	}
 	if (tool_ == Tool::RotateZ || tool_ == Tool::RotateXY || tool_ == Tool::Clip) {
 		// these draw for the active line alone, on the page that line is on
 		AssDialogue const *line = active >= 0 ? doc_.Line(active) : nullptr;
-		if (!line || doc_.PageOfLine(active) != page) return marks;
+		if (!line || line->Comment || doc_.PageOfLine(active) != page) return marks;
 		if (tool_ == Tool::RotateZ) AddRotateZShapes(marks, *line);
 		else if (tool_ == Tool::RotateXY) AddRotateXYShapes(marks, *line);
 		else AddClipShapes(marks, *line);
@@ -770,7 +770,7 @@ VisualTools::Marks VisualTools::MarksFor(size_t page) const {
 	const std::set<int> selection(rows.begin(), rows.end());
 	for (int row = 0, rows = doc_.LineCount(); row < rows; ++row) {
 		AssDialogue const *line = doc_.Line(row);
-		if (!line || doc_.PageOfLine(row) != page) continue;
+		if (!line || line->Comment || doc_.PageOfLine(row) != page) continue;   // VisualToolBase::IsDisplayed
 		const QPointF at = LinePosition(*line);
 		const auto pos = std::optional<QPointF>(at);
 		if (tool_ == Tool::Drag) {
