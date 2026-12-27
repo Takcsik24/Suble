@@ -59,6 +59,13 @@
 #endif
 #include <windows.h>
 #undef CreateWindow   // windows.h's macro, which would rename ScriptDialog::CreateWindow (wx undefines it too)
+#include <psapi.h>
+#elif defined(__APPLE__)
+#include <dlfcn.h>
+#include <mach-o/dyld.h>
+#else
+#include <dlfcn.h>
+#include <link.h>
 #endif
 
 extern "C" {
@@ -316,6 +323,69 @@ int ActiveLuaRow(DocumentHost &host) {
 	const int row = doc.ActiveRow();
 	if (row < 0 || row >= doc.LineCount()) return 0;
 	return int(host.Ass().Info.size() + host.Ass().Styles.size()) + row + 1;
+}
+
+// ---- Libraries a script loads stay loaded --------------------------------------------------------
+//
+// LuaJIT unloads what ffi.load loaded when the script's Lua state is closed, and a library unloaded that
+// way can leave code of its own registered with one that stays: libcurl leaves its cleanup in OpenSSL,
+// and the next SSL cleanup jumps into the code that is gone (Suble crashed on Rescan Autoload Dir after
+// DependencyControl had downloaded with libcurl). In Aegisub its own program holds such libraries (wx
+// uses libcurl), so they are never really unloaded; Suble's does not, so it keeps every library loaded
+// once a script has loaded one, until it quits.
+
+#ifdef _WIN32
+void PinLoadedLibraries() {
+	HMODULE modules[1024];
+	DWORD needed = 0;
+	if (!EnumProcessModules(GetCurrentProcess(), modules, sizeof(modules), &needed)) return;
+	const DWORD count = std::min<DWORD>(needed / sizeof(HMODULE), DWORD(std::size(modules)));
+	for (DWORD i = 0; i < count; ++i) {
+		HMODULE pinned;
+		GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
+		                   reinterpret_cast<LPCWSTR>(modules[i]), &pinned);
+	}
+}
+#elif defined(__APPLE__)
+void PinLoadedLibraries() {
+	const uint32_t count = _dyld_image_count();
+	for (uint32_t i = 0; i < count; ++i) {
+		if (const char *name = _dyld_get_image_name(i))
+			dlopen(name, RTLD_LAZY | RTLD_NOLOAD | RTLD_NODELETE);   // the loaded one, never to be unloaded
+	}
+}
+#else
+void PinLoadedLibraries() {
+	dl_iterate_phdr([](dl_phdr_info *info, size_t, void *) {
+		if (info->dlpi_name && *info->dlpi_name)
+			dlopen(info->dlpi_name, RTLD_LAZY | RTLD_NOLOAD | RTLD_NODELETE);   // the loaded one, never to be unloaded
+		return 0;
+	}, nullptr);
+}
+#endif
+
+/// ffi.load as LuaJIT has it (its upvalue), with what it loaded kept loaded
+int LuaFfiLoad(lua_State *L) {
+	const int args = lua_gettop(L);
+	lua_pushvalue(L, lua_upvalueindex(1));
+	lua_insert(L, 1);
+	lua_call(L, args, LUA_MULTRET);   // its errors are the script's to catch, as before
+	PinLoadedLibraries();
+	return lua_gettop(L);
+}
+
+/// Put LuaFfiLoad in place of ffi.load in the state's ffi module, which every require "ffi" gives
+void KeepFfiLibrariesLoaded(lua_State *L) {
+	lua_getglobal(L, "require");
+	lua_pushstring(L, "ffi");
+	if (lua_pcall(L, 1, 1, 0) || !lua_istable(L, -1)) {
+		lua_pop(L, 1);   // no FFI: nothing to keep
+		return;
+	}
+	lua_getfield(L, -1, "load");
+	lua_pushcclosure(L, LuaFfiLoad, 1);
+	lua_setfield(L, -2, "load");
+	lua_pop(L, 1);
 }
 
 /// The document a script works for, set for one call and taken away again after it. Aegisub's host is
@@ -1231,6 +1301,8 @@ void Script::Create() {
 		lua_pop(L, 1);
 		return;
 	}
+	stackcheck.check_stack(0);
+	KeepFfiLibrariesLoaded(L);
 	stackcheck.check_stack(0);
 
 	// prepare stuff in the registry

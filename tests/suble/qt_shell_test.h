@@ -26,6 +26,9 @@
 #include "../../src/suble_qt/icons.h"
 #include "../../src/suble_qt/main_window.h"
 #include "../../src/suble_qt/automation.h"
+#if !defined(_WIN32)
+#include <dlfcn.h>
+#endif
 #include "../../src/suble_qt/automation_dialog.h"
 #include "../../src/suble_qt/progress_dialog.h"
 #include "../../src/suble_qt/script_dialog.h"
@@ -7496,5 +7499,44 @@ end)
 		QCOMPARE(QString::fromUtf8(f.readAll()), QString("nil nil nil"));
 		QVERIFY2(AutomationMessages().isEmpty(), qPrintable(AutomationMessages().join('\n')));
 		Autoload(QString());
+	}
+
+	void automationKeepsTheLibrariesScriptsLoad() {
+		// LuaJIT unloads a script's ffi.load libraries with it; libcurl so unloaded left its cleanup in
+		// OpenSSL, and the next SSL cleanup crashed (Rescan Autoload Dir after DependencyControl had
+		// downloaded). Suble keeps them loaded, as Aegisub's own program happens to hold them.
+#if defined(_WIN32) || defined(__APPLE__)
+		QSKIP("checks libcurl.so.4 on Linux");
+#else
+		using namespace suble_qt;
+		if (void *before = dlopen("libcurl.so.4", RTLD_LAZY | RTLD_NOLOAD)) {
+			dlclose(before);
+			QSKIP("libcurl is loaded already");
+		}
+		if (void *probe = dlopen("libcurl.so.4", RTLD_LAZY)) dlclose(probe);   // only to see it exists
+		else QSKIP("no libcurl.so.4 here");
+		if (void *after_probe = dlopen("libcurl.so.4", RTLD_LAZY | RTLD_NOLOAD)) {
+			dlclose(after_probe);
+			QSKIP("libcurl cannot be unloaded here");
+		}
+		QTemporaryDir dir;
+		QDir(dir.path()).mkpath("autoload");
+		QVERIFY(QFile::copy(QStringLiteral(SUBLE_SOURCE_ROOT "/tests/suble/automation/ffi_load.lua"), dir.filePath("autoload/ffi_load.lua")));
+		AutomationMessages().clear();
+		Autoload(dir.filePath("autoload"));
+		QVERIFY2(AutomationMessages().isEmpty(), qPrintable(AutomationMessages().join('\n')));
+		{
+			MainWindow w;
+			QAction *entry = MacroEntry(w.automationMenu(), "Loaded");
+			QVERIFY(entry);
+			w.ValidateAutomationMenu(w.automationMenu());
+			// it loaded, and a library that is not there is still an error the script catches
+			QCOMPARE(entry->statusTip(), QString("true false true"));
+		}
+		Autoload(QString());   // every script closed, as Rescan Autoload Dir closes them
+		void *still = dlopen("libcurl.so.4", RTLD_LAZY | RTLD_NOLOAD);
+		QVERIFY2(still, "libcurl was unloaded with the script");
+		dlclose(still);
+#endif
 	}
 };

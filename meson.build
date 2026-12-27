@@ -740,6 +740,12 @@ if qt6_dep.found()
         'src/auto4_lua_assfile.cpp',
     )
     suble_qt_deps = suble_core_deps + [qt6_dep, luajit]
+    if host_machine.system() == 'windows'
+        # EnumProcessModules, which keeps the libraries scripts load in memory (automation.cpp)
+        suble_qt_deps += cc.find_library('psapi')
+    elif host_machine.system() != 'darwin'
+        suble_qt_deps += cc.find_library('dl', required: false)   # dl_iterate_phdr and dlopen
+    endif
     suble_qt_args = suble_defines + ['-DQT_NO_KEYWORDS']
     if host_machine.system() != 'windows' and host_machine.system() != 'darwin'
         # where an installed copy keeps its data, as Aegisub's P_DATA (<prefix>/share/aegisub)

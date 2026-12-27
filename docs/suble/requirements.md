@@ -651,6 +651,10 @@ files, shared with it through `auto4_host.h`, so a script sees exactly what it s
   `aegisub.dialog` are taken away with `aegisub.progress` and `aegisub.debug`, and so is the document.
   Aegisub leaves the first two pointing at the finished run, and code that runs later, such as
   DependencyControl's finalizers when a script is closed, read freed memory and crashed Suble.
+  Libraries a script loads with `ffi.load` stay loaded until Suble quits: LuaJIT unloads them with the
+  script, and libcurl unloaded that way left its cleanup in OpenSSL, which crashed the next download
+  (DependencyControl's, on Rescan Autoload Dir). In Aegisub its own program holds such libraries (wx
+  uses libcurl), so they stay loaded there too.
 - **Automation Manager**: Aegisub's list (L for the file's own scripts, G for the autoload ones; red for
   a script that failed to load, yellow for one with warnings) with Add, Remove, Reload, Show Info and
   Rescan Autoload Dir; modeless, as Aegisub's. Adding and removing changes the file's "Automation Scripts".
