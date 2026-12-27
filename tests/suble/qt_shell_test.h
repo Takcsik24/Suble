@@ -39,6 +39,8 @@
 #include "../../src/suble_qt/syntax_highlighter.h"
 #include "../../src/suble_qt/theme.h"
 
+#include <QDesktopServices>
+#include <QUrl>
 #include <QDialogButtonBox>
 #include <QPlainTextEdit>
 #include <QValidator>
@@ -138,6 +140,12 @@ static QRect DeviceRect(QRect const &logical, QImage const &grabbed) {
 
 class ShellTest : public QObject {
 	Q_OBJECT
+public Q_SLOTS:
+	/// Stands in for the file manager: what QDesktopServices was asked to open (not a test case, as
+	/// QtTest runs the private slots only).
+	void openedUrl(QUrl const &url) { opened_urls_ << url; }
+private:
+	QList<QUrl> opened_urls_;
 private Q_SLOTS:
 	void initTestCase() {
 		suble_qt::InitCore();
@@ -7536,6 +7544,52 @@ end)
 		QCOMPARE(automation::TraceLevel(), 5);
 		QSettings().remove("automation/trace_level");
 		QCOMPARE(automation::TraceLevel(), 3);
+	}
+
+	void optionsOpenFolderButtons() {
+		// Beside each Browse... button, and for each folder an automation path names, Open Folder opens
+		// the folder in the file manager, making it first if need be (asked for by the owner; not in Aegisub)
+		using namespace suble_qt;
+		QTemporaryDir dir;
+		QDesktopServices::setUrlHandler("file", this, "openedUrl");
+		opened_urls_.clear();
+		OptionsDialog d(3, false);
+		for (const char *name : {"dictionaryPathOpen", "autosavePathOpen", "backupPathOpen", "automationBaseOpen1",
+		                         "automationIncludeOpen1", "automationIncludeOpen2", "automationAutoloadOpen1", "automationAutoloadOpen2"}) {
+			auto *button = d.findChild<QPushButton *>(name);
+			QVERIFY2(button, name);
+			QCOMPARE(button->text(), T("Open Folder"));
+		}
+		QVERIFY(!d.findChild<QPushButton *>("automationBaseOpen2"));
+		// the user's include folder is the first button, the program's the second
+		QCOMPARE(d.findChild<QPushButton *>("automationIncludeOpen1")->toolTip(),
+		         QDir::toNativeSeparators(QDir::cleanPath(paths::DecodeString("?user/automation/include/"))));
+		QCOMPARE(d.findChild<QPushButton *>("automationIncludeOpen2")->toolTip(),
+		         QDir::toNativeSeparators(QDir::cleanPath(paths::DecodeString("?data/automation/include/"))));
+
+		// the buttons follow the text: one folder, one button; three, three
+		auto *include = d.findChild<QLineEdit *>("automationInclude");
+		const QString a = dir.filePath("a"), b = dir.filePath("b/c"), c = dir.filePath("d");
+		include->setText(a);
+		QVERIFY(d.findChild<QPushButton *>("automationIncludeOpen1"));
+		QVERIFY(!d.findChild<QPushButton *>("automationIncludeOpen2"));
+		include->setText(a + "|" + b + "|" + c);
+		QVERIFY(d.findChild<QPushButton *>("automationIncludeOpen3"));
+		d.findChild<QPushButton *>("automationIncludeOpen2")->click();
+		QCOMPARE(opened_urls_.size(), 1);
+		QCOMPARE(opened_urls_.front(), QUrl::fromLocalFile(b));
+		QVERIFY(QDir(b).exists());   // made, as Suble would make it when it first writes there
+
+		// Browse's neighbour opens what the box says now, not what was saved
+		auto *backup = d.findChild<QLineEdit *>("backupPath");
+		backup->setText(a);
+		d.findChild<QPushButton *>("backupPathOpen")->click();
+		QCOMPARE(opened_urls_.size(), 2);
+		QCOMPARE(opened_urls_.back(), QUrl::fromLocalFile(a));
+		// and is greyed with the path when its Enable box is off, as Browse is
+		d.findChild<QCheckBox *>("backupEnable")->setChecked(false);
+		QVERIFY(!d.findChild<QPushButton *>("backupPathOpen")->isEnabled());
+		QDesktopServices::unsetUrlHandler("file");
 	}
 
 	void automationMacroClipsShowInTheVectorClipTool() {

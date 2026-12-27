@@ -244,6 +244,7 @@ private:
 	QCheckBox *autosave_enable_ = nullptr;
 	QLineEdit *autosave_path_ = nullptr;
 	QPushButton *autosave_browse_ = nullptr;
+	QPushButton *autosave_open_ = nullptr;   ///< Open Folder, beside Browse...
 	QCheckBox *autosave_change_ = nullptr;
 	QCheckBox *backup_enable_ = nullptr;
 	QLineEdit *backup_path_ = nullptr;
@@ -253,6 +254,7 @@ private:
 	QComboBox *trace_level_ = nullptr;
 	QComboBox *autoreload_ = nullptr;
 	QPushButton *backup_browse_ = nullptr;
+	QPushButton *backup_open_ = nullptr;   ///< Open Folder, beside Browse...
 	QComboBox *theme_ = nullptr;
 	QComboBox *colour_theme_ = nullptr;
 	QPushButton *theme_credit_ = nullptr;
@@ -270,6 +272,7 @@ private:
 	QPushButton *grid_font_choose_ = nullptr;
 	QLineEdit *dictionary_path_ = nullptr;
 	QPushButton *dictionary_browse_ = nullptr;
+	QPushButton *dictionary_open_ = nullptr;   ///< Open Folder, beside Browse...
 	QCheckBox *toolbar_show_ = nullptr;
 	QComboBox *load_linked_ = nullptr;
 	QSpinBox *toolbar_icon_size_ = nullptr;
