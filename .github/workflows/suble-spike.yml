@@ -350,6 +350,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y ninja-build build-essential libx11-dev libfreetype6-dev pkg-config libfontconfig1-dev libass-dev libasound2-dev libffms2-dev intltool libboost-all-dev libhunspell-dev libcurl4-openssl-dev libuchardet-dev libgtest-dev libgmock-dev libwxgtk3.2-dev libportal-gtk3-dev meson qt6-base-dev qmake6 file xvfb
+          # Qt's XDG desktop portal theme, which linuxdeploy-plugin-qt packs: the desktop's own file pickers
+          sudo apt-get install -y qt6-xdgdesktopportal-platformtheme
 
       - name: Build Suble for /usr
         run: |
@@ -370,6 +372,8 @@ jobs:
           cd build
           # appimagetool makes the AppImage's own icon (.DirIcon) from a PNG at the top of the AppDir
           cp AppDir/usr/share/icons/hicolor/256x256/apps/io.github.takcsik24.Suble.png AppDir/
+          # runs after linuxdeploy-plugin-qt's own hook (the hooks run in name order)
+          install -Dm644 ../packages/suble/linux/apprun-hook-file-dialogs.sh AppDir/apprun-hooks/suble-file-dialogs.sh
           # no FUSE on the runner: the tools unpack themselves instead
           APPIMAGE_EXTRACT_AND_RUN=1 QMAKE=qmake6 LINUXDEPLOY_OUTPUT_VERSION="$version" \
             "$tools/linuxdeploy-x86_64.AppImage" --appdir AppDir --plugin qt --output appimage \
@@ -408,6 +412,12 @@ jobs:
                    usr/share/suble/automation/include/karaskel.lua usr/share/suble/automation/autoload/strip-tags.lua; do
             test -e "squashfs-root/$f" || { echo "not in the AppImage: $f"; exit 1; }
           done
+          # the desktop's own file pickers: the portal theme, and the hook that picks it after Qt's plugin's
+          test -e squashfs-root/usr/plugins/platformthemes/libqxdgdesktopportal.so || { echo "no portal theme"; exit 1; }
+          grep -n apprun-hooks squashfs-root/AppRun
+          grep -A1 'linuxdeploy-plugin-qt-hook.sh' squashfs-root/AppRun | grep -q 'suble-file-dialogs.sh' || { echo "the file dialog hook doesn't run after Qt's"; exit 1; }
+          ( set -e; this_dir="$PWD/squashfs-root"; QT_QPA_PLATFORMTHEME=gtk3; . squashfs-root/apprun-hooks/suble-file-dialogs.sh
+            test "$QT_QPA_PLATFORMTHEME" = xdgdesktopportal )
           # without the system's Qt and libopengl0, which the build used: the AppImage must not lean on them
           sudo apt-get remove -y libopengl0 >/dev/null
           # the packed program must stay up for 3 seconds, on an X display as a desktop gives it: the

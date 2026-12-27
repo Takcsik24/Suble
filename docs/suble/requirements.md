@@ -735,7 +735,11 @@ icon as its corner logo), and the About picture at 1x and 2x.
   distribution yet, an AppImage made from that install with linuxdeploy and its Qt plugin. The AppImage
   is built on Ubuntu 24.04 with Ubuntu's Qt and carries Qt (its X11 plugin, which Wayland desktops run
   through XWayland), libass and the other libraries, so it runs on distributions with glibc 2.39 or
-  newer. Being a single file, it does not add a menu entry or claim `.suble` files by itself.
+  newer. Being a single file, it does not add a menu entry or claim `.suble` files by itself. Its file and
+  folder pickers are the desktop's own, as in Aegisub's Linux build: it carries Qt's XDG desktop portal
+  theme, and a hook (`packages/suble/linux/apprun-hook-file-dialogs.sh`) picks that theme in place of
+  one it does not carry, such as the gtk3 theme linuxdeploy-plugin-qt asks for on GNOME; without a
+  portal running, Qt's own picker opens.
 - **macOS**, `meson compile suble-osx-bundle` then `suble-osx-dmg`: `Suble.app` with its data in
   `Contents/SharedSupport` (Aegisub's `?data` there), Qt by `macdeployqt` and the Homebrew libraries
   it leaves out (loaded through `@rpath`) copied after it, the build failing if anything in the bundle
