@@ -830,6 +830,46 @@ private Q_SLOTS:
 		QVERIFY2(line_text().contains("\\iclip(m 100 100"), qPrintable(line_text()));
 	}
 
+	void vectorClipFollowsChangesToTheLine() {
+		// Aegisub's VisualToolBase::OnCommit: the clip is read again whenever the lines change, not only
+		// when another line is picked, so a macro's clip (Shapery's Shape to clip), an undo and a redo show
+		QTemporaryDir dir;
+		MainWindow w;
+		w.resize(1200, 900);
+		QVERIFY(w.OpenFile(WriteAssNoBubbles(dir)));
+		QVERIFY(w.OpenImages(WriteImages(dir, 1, 400, 600)));
+		w.AddBubble(*suble::FindShape("rectangle"));
+		w.AddTextForBubble(w.document().ActiveRow());
+		const int text = w.document().ActiveRow();
+		w.document().SetLineText(text, "{\\an5\\pos(400,300)}Clip");
+		w.document().SetSelection({text}, text);
+		w.actionByName("visual/vector_clip")->setChecked(true);
+		QCOMPARE(w.visualTools().spline().size(), size_t(0));
+
+		// the same line gets a clip from outside the tool
+		w.document().SetLineText(text, "{\\an5\\pos(400,300)\\clip(m 100 100 l 300 100 l 300 500 l 100 500)}Clip");
+		QCOMPARE(w.visualTools().spline().size(), size_t(4));
+		QCOMPARE(w.screen()->CurrentToolMarks().front().points.size(), size_t(4));
+
+		w.actionByName("edit/undo")->trigger();
+		QCOMPARE(w.visualTools().spline().size(), size_t(0));
+		w.actionByName("edit/redo")->trigger();
+		QCOMPARE(w.visualTools().spline().size(), size_t(4));
+		QCOMPARE(w.screen()->CurrentToolMarks().front().points.size(), size_t(4));
+
+		// the tool's own edit is kept as drawn, and an undo of it brings the old shape back
+		const double units = w.ScriptUnits(0);
+		QVERIFY(w.screen()->on_press(0, QPointF(300 / units, 100 / units), QPoint(0, 0)));
+		w.screen()->on_drag(QPointF(350 / units, 120 / units), QPoint(0, 0));
+		w.screen()->on_release();
+		const QString moved = QString::fromStdString(w.document().Line(text)->Text.get());
+		QVERIFY2(moved.contains("l 350 120"), qPrintable(moved));
+		w.actionByName("edit/undo")->trigger();
+		QCOMPARE(w.visualTools().spline().size(), size_t(4));
+		QVERIFY(w.screen()->on_press(0, QPointF(300 / units, 100 / units), QPoint(0, 0)));   // the old point is back
+		w.screen()->on_release();
+	}
+
 	void rotationToolsTurnTheLine() {
 		QTemporaryDir dir;
 		MainWindow w;
@@ -7466,6 +7506,40 @@ end)
 		QCOMPARE(automation::TraceLevel(), 5);
 		QSettings().remove("automation/trace_level");
 		QCOMPARE(automation::TraceLevel(), 3);
+	}
+
+	void automationMacroClipsShowInTheVectorClipTool() {
+		// Shapery's Shape to clip gives a drawing a \clip of its own shape: the vector clip shows it at
+		// once, and an undo takes it away again (Aegisub's VisualToolBase::OnCommit re-reads the line)
+		using namespace suble_qt;
+		QTemporaryDir dir;
+		QDir(dir.path()).mkpath("autoload");
+		QVERIFY(QFile::copy(QStringLiteral(SUBLE_SOURCE_ROOT "/tests/suble/automation/shape_to_clip.lua"), dir.filePath("autoload/shape_to_clip.lua")));
+		AutomationMessages().clear();
+		Autoload(dir.filePath("autoload"));
+		MainWindow w;
+		w.resize(1200, 900);
+		QVERIFY(w.OpenFile(WriteAssNoBubbles(dir)));
+		QVERIFY(w.OpenImages(WriteImages(dir, 1, 400, 600)));
+		w.AddBubble(*suble::FindShape("rounded"));
+		const int bubble = w.document().ActiveRow();
+		w.document().SetSelection({bubble}, bubble);
+		w.actionByName("visual/vector_clip")->setChecked(true);
+		QCOMPARE(w.visualTools().spline().size(), size_t(0));
+		QVERIFY(w.screen()->CurrentToolMarks().empty());
+
+		QVERIFY(w.RunMacro("automation/lua/shape_to_clip/Shape to clip"));
+		QVERIFY(QString::fromStdString(w.document().Line(bubble)->Text.get()).contains("\\clip(m "));
+		QCOMPARE(w.visualTools().spline().size(), size_t(9));   // the rounded rectangle: a move, 4 lines, 4 curves
+		QVERIFY(!w.screen()->CurrentToolMarks().empty());
+
+		w.actionByName("edit/undo")->trigger();
+		QVERIFY(!QString::fromStdString(w.document().Line(bubble)->Text.get()).contains("\\clip"));
+		QCOMPARE(w.visualTools().spline().size(), size_t(0));
+		QVERIFY(w.screen()->CurrentToolMarks().empty());
+		w.actionByName("edit/redo")->trigger();
+		QCOMPARE(w.visualTools().spline().size(), size_t(9));
+		Autoload(QString());
 	}
 
 	void automationLeavesNothingBehindAfterARun() {

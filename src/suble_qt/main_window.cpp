@@ -1521,6 +1521,7 @@ void MainWindow::OnDocumentChanged(suble::DocumentChange const &change) {
 	if (change.kind != Kind::Selection && change.kind != Kind::Saved) RefreshOverlay(change.rows);
 	// what the tools draw follows the lines and the selection both: which feature is a selected
 	// line's, whose \fscx and \fscy the scale guides show, where a rotation ring sits
+	if (change.kind != Kind::Selection && change.kind != Kind::Saved) tools_.OnFileChanged();
 	if (change.kind != Kind::Saved) RefreshToolMarks();
 	if (change.kind != Kind::LineText && change.kind != Kind::Saved) FollowSelection();
 	LoadEditBox();

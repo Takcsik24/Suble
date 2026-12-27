@@ -906,7 +906,14 @@ void VisualTools::SaveSpline() {
 			SetTag(*line, inverse ? "\\iclip" : "\\clip", value);
 			touched.push_back(row);
 		}
+	own_commit_ = true;   // VisualToolBase::Commit blocks the commit listener around its own commit
 	doc_.Commit("visual typesetting", suble::DocumentChange::Kind::LineText, touched, CoalesceId());
+	own_commit_ = false;
+}
+
+void VisualTools::OnFileChanged() {
+	if (own_commit_ || tool_ != Tool::VectorClip) return;
+	RefreshSpline(true);
 }
 
 int VisualTools::ClipFeatureAt(QPointF point) const {

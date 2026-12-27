@@ -174,6 +174,10 @@ public:
 	ClipMode CurrentClipMode() const { return clip_mode_; }
 	/// Read the active line's clip into the spline again, unless one is being drawn right now.
 	void RefreshSpline(bool force = false);
+	/// The lines changed (Aegisub's VisualToolBase::OnCommit): the vector clip reads the active line's
+	/// clip again, as VisualToolVectorClip::DoRefresh does, so an undo, a redo or a macro's change
+	/// shows. The tool's own saves don't count, as Aegisub blocks its commit listener around them.
+	void OnFileChanged();
 	/// What the spline holds, for the tests.
 	Spline const &spline() const { return spline_; }
 
@@ -242,6 +246,7 @@ private:
 	std::set<size_t> picked_;        ///< the features a box or a click has picked out
 	int clip_feature_ = -1;          ///< the one being moved
 	int spline_row_ = -1;            ///< the line the spline was read from
+	bool own_commit_ = false;        ///< the vector clip is saving the spline itself
 	bool box_select_ = false;        ///< a box is being dragged over the features
 	QPointF box_from_, box_to_;
 	bool clip_inverse_ = false;   ///< the line's clip is an \iclip, so the shading is the other way
