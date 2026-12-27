@@ -646,7 +646,11 @@ files, shared with it through `auto4_host.h`, so a script sees exactly what it s
   `aegisub.debug.out` up to "Automation/Trace Level", 3). A run that wrote something, or failed, leaves the
   window open with a Close button so it can be read. Its changes are one undo step named after the
   macro, or one per undo point the script set; the lines it returns become the selection. A run that
-  fails or is cancelled changes nothing. Aegisub's Windows taskbar progress is left out.
+  fails or is cancelled changes nothing. Aegisub's Windows taskbar progress is left out. When a run (or
+  any other call into a script) ends, the script is as it was before it: `aegisub.log` and
+  `aegisub.dialog` are taken away with `aegisub.progress` and `aegisub.debug`, and so is the document.
+  Aegisub leaves the first two pointing at the finished run, and code that runs later, such as
+  DependencyControl's finalizers when a script is closed, read freed memory and crashed Suble.
 - **Automation Manager**: Aegisub's list (L for the file's own scripts, G for the autoload ones; red for
   a script that failed to load, yellow for one with warnings) with Add, Remove, Reload, Show Info and
   Rescan Autoload Dir; modeless, as Aegisub's. Adding and removing changes the file's "Automation Scripts".

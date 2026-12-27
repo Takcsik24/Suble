@@ -318,6 +318,18 @@ int ActiveLuaRow(DocumentHost &host) {
 	return int(host.Ass().Info.size() + host.Ass().Styles.size()) + row + 1;
 }
 
+/// The document a script works for, set for one call and taken away again after it. Aegisub's host is
+/// the window's context, which outlives the call; Suble's is made for each call, so a pointer to it
+/// must not stay behind for code that runs later (a finalizer as the script is closed, say).
+class HostForCall {
+	lua_State *L;
+public:
+	HostForCall(lua_State *L, Automation4::Host *host) : L(L) { Automation4::SetHost(L, host); }
+	~HostForCall() { Automation4::SetHost(L, nullptr); }
+	HostForCall(HostForCall const &) = delete;
+	HostForCall &operator=(HostForCall const &) = delete;
+};
+
 /// Aegisub's "Desc|*.a;*.b|Desc 2|*.*" filter, as Qt writes it
 QString QtFilter(QString const &wildcard) {
 	if (wildcard.isEmpty()) return {};
@@ -541,6 +553,11 @@ public:
 		lua_getglobal(L, "aegisub");
 		set_field_to_nil(L, -2, "progress");
 		set_field_to_nil(L, -2, "debug");
+		// Aegisub leaves aegisub.log, which still points at this sink, on the run's thread that has
+		// ended: anything that logs after the run (DependencyControl's finalizers do, as its locks are
+		// closed with the script) would read freed memory. Taken away, it is as it was before the run.
+		set_field_to_nil(L, -2, "log");
+		set_field_to_nil(L, -2, "dialog");
 		lua_pop(L, 1);
 
 		set_field_to_nil(L, LUA_REGISTRYINDEX, "progress_sink");
@@ -756,7 +773,7 @@ bool Macro::Validate(DocumentHost &host) {
 	if (!has_validate_) return true;
 
 	host.ReadSelection();
-	Automation4::SetHost(L, &host);
+	HostForCall host_for_call(L, &host);
 
 	// Error handler goes under the function to call
 	lua_pushcclosure(L, add_stack_trace, 0);
@@ -793,7 +810,7 @@ bool Macro::Validate(DocumentHost &host) {
 void Macro::Run(DocumentHost &host) {
 	LuaStackcheck stackcheck(L);
 	host.ReadSelection();
-	Automation4::SetHost(L, &host);
+	HostForCall host_for_call(L, &host);
 	stackcheck.check_stack(0);
 
 	PushFunction("run");
@@ -901,7 +918,7 @@ bool Macro::IsActive(DocumentHost &host) {
 	LuaStackcheck stackcheck(L);
 
 	host.ReadSelection();
-	Automation4::SetHost(L, &host);
+	HostForCall host_for_call(L, &host);
 	stackcheck.check_stack(0);
 
 	PushFunction("isactive");
@@ -1034,7 +1051,7 @@ QWidget *ExportFilter::GetConfigDialogWindow(QWidget *parent, DocumentHost &host
 
 	LuaStackcheck stackcheck(L);
 	host.ReadSelection();
-	Automation4::SetHost(L, &host);
+	HostForCall host_for_call(L, &host);
 
 	PushFunction("config");
 
@@ -1088,7 +1105,7 @@ void ExportFilter::ProcessSubs(AssFile *subs, QWidget *parent, DocumentHost &hos
 	LuaStackcheck stackcheck(L);
 	// Aegisub leaves the host as the config function left it; the document's is what a filter sees
 	host.ReadSelection();
-	Automation4::SetHost(L, &host);
+	HostForCall host_for_call(L, &host);
 
 	PushFunction("run");
 	stackcheck.check_stack(1);

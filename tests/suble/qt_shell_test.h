@@ -7464,4 +7464,37 @@ end)
 		QSettings().remove("automation/trace_level");
 		QCOMPARE(automation::TraceLevel(), 3);
 	}
+
+	void automationLeavesNothingBehindAfterARun() {
+		// The run's log and dialog functions, and the document, are taken away when a run ends: code that
+		// runs later, as DependencyControl's finalizers do when the script is closed, must not reach them
+		// (Suble crashed on Rescan Autoload Dir after DependencyControl had installed a script)
+		using namespace suble_qt;
+		QTemporaryDir dir;
+		QDir(dir.path()).mkpath("autoload");
+		QVERIFY(QFile::copy(QStringLiteral(SUBLE_SOURCE_ROOT "/tests/suble/automation/after_run.lua"), dir.filePath("autoload/after_run.lua")));
+		AutomationMessages().clear();
+		Autoload(dir.filePath("autoload"));
+		MainWindow w;
+		QVERIFY(w.OpenFile(WriteAss(dir)));
+		QString log;
+		CloseProgressWhenDone(&log);
+		QVERIFY(w.RunMacro("automation/lua/after_run/Leave a finalizer"));
+		automation::SetProgressWindowObserver(nullptr);
+		QCOMPARE(log, QString("logging during the run\n"));
+
+		// a validation function after the run sees the document asking, but no log or dialog
+		QAction *entry = MacroEntry(w.automationMenu(), "Leave a finalizer");
+		QVERIFY(entry);
+		w.ValidateAutomationMenu(w.automationMenu());
+		QCOMPARE(entry->statusTip(), QString("nil nil in.ass"));
+
+		// Rescan closes the script, and its finalizer runs with nothing of the run left
+		automation::GlobalScripts().Reload();
+		QFile f(dir.filePath("after_run.txt"));
+		QVERIFY(f.open(QIODevice::ReadOnly));
+		QCOMPARE(QString::fromUtf8(f.readAll()), QString("nil nil nil"));
+		QVERIFY2(AutomationMessages().isEmpty(), qPrintable(AutomationMessages().join('\n')));
+		Autoload(QString());
+	}
 };
