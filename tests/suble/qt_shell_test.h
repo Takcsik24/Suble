@@ -570,6 +570,55 @@ private Q_SLOTS:
 		QVERIFY(!w.visualTools().Press(0, at, at));
 	}
 
+	void dragToolMovesEverySelectedLine() {
+		// The owner's two gradient lines, both selected: Aegisub's drag tool moves every selected line
+		// by the step the grabbed one takes (VisualToolDrag); a click on one of them without moving
+		// picks it alone, and a line outside the selection becomes the selection
+		QTemporaryDir dir;
+		MainWindow w;
+		QVERIFY(w.OpenFile(WriteAssNoBubbles(dir)));
+		QVERIFY(w.OpenImages(WriteImages(dir, 1, 400, 600)));
+		auto &doc = w.document();
+		const std::string drawing = "\\fscx100\\fscy100\\frz0\\p1}m -496.67 256 l 235.33 256 235.33 472 -496.67 472";
+		doc.SetLineText(0, "{\\an2\\pos(400,500)\\c&H000000&" + drawing);
+		const int second = doc.InsertLine(1);
+		doc.SetLineText(second, "{\\an2\\pos(400,500)\\c&HFFFFFF&" + drawing);
+		const int third = doc.InsertLine(2);
+		doc.SetLineText(third, "{\\an5\\pos(100,100)}Other");
+		doc.SetSelection({0, second}, second);
+		w.actionByName("visual/drag")->setChecked(true);
+		auto& tools = w.visualTools();
+		auto pos_of = [&](int row) { return tools.LinePosition(*doc.Line(row)); };
+
+		// grab the selected one and drag: both move, the other line stays
+		QVERIFY(tools.Press(0, pos_of(second), QPointF()));
+		tools.Move(pos_of(second) + QPointF(30, -20), QPointF());
+		tools.Release();
+		QCOMPARE(pos_of(0), QPointF(430, 480));
+		QCOMPARE(pos_of(second), QPointF(430, 480));
+		QCOMPARE(pos_of(third), QPointF(100, 100));
+		QCOMPARE(doc.Selection().size(), size_t(2));
+		QCOMPARE(QString::fromStdString(doc.UndoDescription()), QString("visual typesetting"));
+		w.actionByName("edit/undo")->trigger();
+		QCOMPARE(pos_of(0), QPointF(400, 500));   // one undo step for the pair
+		QCOMPARE(pos_of(second), QPointF(400, 500));
+
+		// a click on one of them that moves nothing picks it alone (the two lie on one spot, so the
+		// click takes the upper one, as Aegisub takes the topmost feature)
+		doc.SetSelection({0, second}, 0);
+		QVERIFY(tools.Press(0, pos_of(0), QPointF()));
+		tools.Release();
+		QCOMPARE(doc.Selection(), std::vector<int>{second});
+
+		// a line outside the selection becomes the selection, and alone it moves
+		QVERIFY(tools.Press(0, pos_of(third), QPointF()));
+		tools.Move(pos_of(third) + QPointF(10, 10), QPointF());
+		tools.Release();
+		QCOMPARE(doc.Selection(), std::vector<int>{third});
+		QCOMPARE(pos_of(third), QPointF(110, 110));
+		QCOMPARE(pos_of(0), QPointF(400, 500));
+	}
+
 	void dragToolMovesABubbleWithItsText() {
 		QTemporaryDir dir;
 		MainWindow w;

@@ -271,10 +271,19 @@ bool VisualTools::Press(size_t page, QPointF point, QPointF view) {
 	if (tool_ != Tool::Drag) return false;
 	const int row = LineAt(page, point);
 	if (row < 0) return false;
-	// Aegisub's drag tool selects the line whose marker was grabbed
-	doc_.SetSelection({row}, row);
+	// VisualTool::OnMouseEvent, as Aegisub's drag tool picks: a line that is already selected keeps
+	// the selection, so the drag takes every selected line along; one that is not becomes the
+	// selection, or with Ctrl joins it. Either way it is the active line.
+	std::vector<int> selection = doc_.Selection();
+	sel_changed_ = std::find(selection.begin(), selection.end(), row) == selection.end();
+	if (sel_changed_) {
+		if (!ctrl_) selection.clear();
+		selection.push_back(row);
+	}
+	doc_.SetSelection(selection, row);
 	grab_ = point - LinePosition(*doc_.Line(row));
 	row_ = row;
+	rows_moved_ = false;
 	dragging_ = true;
 	return true;
 }
@@ -282,24 +291,33 @@ bool VisualTools::Press(size_t page, QPointF point, QPointF view) {
 void VisualTools::MoveRows(QPointF delta) {
 	AssDialogue *line = row_ >= 0 ? doc_.Line(row_) : nullptr;
 	if (!line) return;
-	std::vector<int> rows{row_};
+	if (delta.isNull()) return;
+	rows_moved_ = true;
+	// VisualToolDrag: every selected line's feature moves by the same step as the one grabbed
+	std::vector<int> selected = doc_.Selection();
+	if (std::find(selected.begin(), selected.end(), row_) == selected.end()) selected.push_back(row_);
+	std::set<int> moved;
+	std::vector<int> rows;
 	doc_.Edit();
-	auto move = [this](AssDialogue &moved, QPointF step) {
+	auto move = [&](int row, QPointF step) {
+		AssDialogue *target = doc_.Line(row);
+		if (!target || !moved.insert(row).second) return;   // each line once, if picked twice over
+		rows.push_back(row);
 		// VisualToolDrag::UpdateDrag writes \pos whether the line had one or not
-		if (suble::MoveLine(moved, step.x(), step.y())) return;
-		const QPointF to = LinePosition(moved) + step;
-		SetTag(moved, "\\pos", "(" + Num(to.x()) + "," + Num(to.y()) + ")");
+		if (suble::MoveLine(*target, step.x(), step.y())) return;
+		const QPointF to = LinePosition(*target) + step;
+		SetTag(*target, "\\pos", "(" + Num(to.x()) + "," + Num(to.y()) + ")");
 	};
-	move(*line, delta);
-	// a bubble takes its text line along, when that is asked for
-	if (linked_move) {
-		if (auto const serial = suble::ParseSerial(line->Effect.get()))
+	for (int row : selected) {
+		AssDialogue const *picked = doc_.Line(row);
+		if (!picked || picked->Comment) continue;   // a comment shows no feature to move (IsDisplayed)
+		move(row, delta);
+		// a bubble takes its text line along, when that is asked for
+		if (!linked_move) continue;
+		if (auto const serial = suble::ParseSerial(picked->Effect.get()))
 			if (serial->kind == suble::SerialKind::Bubble)
 				for (int text_row : suble::RowsOfSerial(doc_.Ass(), {suble::SerialKind::Text, serial->number}))
-					if (AssDialogue *text = doc_.Line(text_row)) {
-						move(*text, delta);
-						rows.push_back(text_row);
-					}
+					move(text_row, delta);
 	}
 	doc_.Commit("visual typesetting", suble::DocumentChange::Kind::LineText, rows, CoalesceId());
 }
@@ -382,6 +400,16 @@ void VisualTools::Release() {
 		SaveQuad();
 		SaveOuterToLines();
 		persp_group_ = -1;
+	}
+	if (tool_ == Tool::Drag && dragging_ && row_ >= 0 && !rows_moved_ && !sel_changed_) {
+		// a click that moved nothing, on a line that was already selected: Ctrl lets it go, otherwise
+		// it alone is the selection (VisualTool::OnMouseEvent, end drag)
+		std::vector<int> selection = doc_.Selection();
+		if (ctrl_) {
+			selection.erase(std::remove(selection.begin(), selection.end(), row_), selection.end());
+			doc_.SetSelection(selection, selection.empty() ? row_ : (doc_.ActiveRow() == row_ ? selection.back() : doc_.ActiveRow()));
+		}
+		else doc_.SetSelection({row_}, row_);
 	}
 	dragging_ = false;
 	org_drag_ = false;

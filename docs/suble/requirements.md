@@ -162,7 +162,7 @@ of which need timings Suble has not got:
 
 Kept, with Aegisub's shortcuts: Standard mode; Position (A); Drag subtitles (S); Rotate Z (D); Rotate X/Y (F); Perspective quad (G) with second quad, lock switching, 3D grid, `\org` mode; Scale X/Y (H); Clip rectangle (J); Clip vector (K) with control-point editing, line/bezier append, convert, insert/remove point, freehand and smoothed freehand.
 
-In Standard mode double-click adds bubbles; setting a position by double-click stays with the Drag tool, which Aegisub gives it too. The drag tool moves a bubble together with its text when linked move is on.
+In Standard mode double-click adds bubbles; setting a position by double-click stays with the Drag tool, which Aegisub gives it too. The drag tool moves every selected line by the step the grabbed one takes, as Aegisub's does: grabbing a line already selected keeps the selection, one that is not becomes it (with Ctrl, joins it), and a click that moves nothing picks the clicked line alone (Ctrl lets it go). It moves a bubble together with its text when linked move is on.
 
 Every line has a handle, whether or not it carries `\pos`: Aegisub's `GetLinePosition`
 (`visual_tool.cpp`) falls back to the place the alignment and the margins put the text, and dragging
