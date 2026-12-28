@@ -509,6 +509,16 @@ private Q_SLOTS:
 		QCOMPARE(w.document().LineCount(), lines + 2);
 	}
 
+	void bubbleBarButtonsSayWhatTheyDo() {
+		// every button and toggle under the screen has a tooltip, Renumber included
+		MainWindow w;
+		for (const char *name : {"bubbleNumbersBox", "linkedMoveBox", "renumberButton", "fitButton", "fitAllButton"}) {
+			auto *widget = w.findChild<QWidget *>(name);
+			QVERIFY2(widget, name);
+			QVERIFY2(!widget->toolTip().isEmpty(), name);
+		}
+	}
+
 	void visualToolsLeaveCommentedLinesAlone() {
 		// Aegisub's tools work on displayed lines only (VisualToolBase::IsDisplayed: not a comment), so a
 		// commented line shows no feature and can't be grabbed, as Merge Drawings' commented originals

@@ -876,6 +876,7 @@ void MainWindow::BuildCentral() {
 	linked_move_box_->setToolTip(T("Moving a bubble moves its text line with it"));
 	auto *renumber_button = new QPushButton(T("Renumber"));
 	renumber_button->setObjectName("renumberButton");
+	renumber_button->setToolTip(T("Number the bubbles and their text lines 1, 2, 3... in the order they are in the file"));
 	renumber_button->setAutoDefault(false);
 	auto *fit_button = new QPushButton(T("Fit"));
 	fit_button->setObjectName("fitButton");
