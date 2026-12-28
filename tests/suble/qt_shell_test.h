@@ -964,8 +964,24 @@ private Q_SLOTS:
 		hover(200, 300);
 		QCOMPARE(state_of(at(300, 400)), 0);
 
-		// Drag: a click picks a point, Ctrl adds another and Ctrl-clicking it again lets it go
+		// Drag: the selection box shows while it is dragged, through the screen alone (it changes no
+		// line, so nothing else redraws the tool), and is gone once the button is up
 		w.actionByName("visual/vclip/drag")->setChecked(true);
+		w.screen()->on_mouse_over(std::nullopt);
+		auto boxes = [&] {
+			int n = 0;
+			for (auto const &shape : marks().shapes) if (shape.kind == VisualTools::Shape::Kind::Rect && shape.dashed) ++n;
+			return n;
+		};
+		QVERIFY(w.screen()->on_press(0, at(250, 350), QPoint()));
+		w.screen()->on_drag(at(350, 450), QPoint());
+		QCOMPARE(boxes(), 1);
+		QCOMPARE(state_of(at(300, 400)), 1);
+		w.screen()->on_release();
+		QCOMPARE(boxes(), 0);
+		QCOMPARE(state_of(at(300, 400)), 1);
+
+		// Drag: a click picks a point, Ctrl adds another and Ctrl-clicking it again lets it go
 		w.visualTools().SetModifiers(false, false);
 		QVERIFY(w.screen()->on_press(0, at(100, 100), QPoint()));
 		w.screen()->on_release();

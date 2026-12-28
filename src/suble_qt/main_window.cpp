@@ -1439,15 +1439,21 @@ void MainWindow::WireActions() {
 		// Ctrl snaps a rotation to 30 degrees and Shift holds one axis, as in Aegisub
 		const auto keys = QApplication::keyboardModifiers();
 		tools_.SetModifiers(keys & Qt::ControlModifier, keys & Qt::ShiftModifier, keys & Qt::AltModifier);
-		return tools_.Press(page, point * ScriptUnits(page), QPointF(view));
+		const bool taken = tools_.Press(page, point * ScriptUnits(page), QPointF(view));
+		// The vector clip's picking and its selection box change only what the tool draws, not the
+		// lines, so nothing else would redraw it (Aegisub renders after every mouse event).
+		if (tools_.CurrentTool() == VisualTools::Tool::VectorClip) RefreshToolMarks();
+		return taken;
 	};
 	screen_->on_drag = [this](QPointF point, QPoint view) {
 		const auto keys = QApplication::keyboardModifiers();
 		tools_.SetModifiers(keys & Qt::ControlModifier, keys & Qt::ShiftModifier, keys & Qt::AltModifier);
 		tools_.Move(point * ScriptUnits(screen_->CurrentPage()), QPointF(view));
+		if (tools_.CurrentTool() == VisualTools::Tool::VectorClip) RefreshToolMarks();
 	};
 	screen_->on_release = [this] {
 		tools_.Release();
+		if (tools_.CurrentTool() == VisualTools::Tool::VectorClip) RefreshToolMarks();
 		LoadEditBox();   // the box was left alone while the drag ran
 	};
 	for (auto *action : visual_group_->actions())
