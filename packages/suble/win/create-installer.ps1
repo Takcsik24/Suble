@@ -41,17 +41,32 @@ if (!(Test-Path $RedistPath)) {
 }
 
 # The languages Aegisub's installer offers that Inno Setup does not ship, from the same release of them
+# (GitHub's raw file server turns connections away now and then with "503 Backend.max_conn reached", so
+# each file is tried a few times, and the folder is only kept once every file is in it, so a download
+# cut short is fetched again next time rather than taken as done.)
 $LangsDir = Join-Path $DepsDir 'innosetup-langs'
 if (!(Test-Path $LangsDir)) {
-    New-Item -ItemType Directory -Path $LangsDir | Out-Null
+    $LangsPartial = "$LangsDir.partial"
+    if (Test-Path $LangsPartial) { Remove-Item -Recurse -Force $LangsPartial }
+    New-Item -ItemType Directory -Path $LangsPartial | Out-Null
     $LangBaseUrl = 'https://raw.github.com/jrsoftware/issrc/is-6_7_3/Files/Languages/Unofficial'
     $Languages = @(
         'Greek', 'Basque', 'Galician', 'Indonesian',
         'SerbianCyrillic', 'SerbianLatin', 'ChineseSimplified', 'ChineseTraditional'
     )
     foreach ($lang in $Languages) {
-        Invoke-WebRequest "$LangBaseUrl/$lang.isl" -OutFile (Join-Path $LangsDir "$lang.isl") -UseBasicParsing
+        for ($try = 1; ; $try++) {
+            try {
+                Invoke-WebRequest "$LangBaseUrl/$lang.isl" -OutFile (Join-Path $LangsPartial "$lang.isl") -UseBasicParsing
+                break
+            } catch {
+                if ($try -ge 5) { throw }
+                Write-Host "Downloading $lang.isl failed ($($_.Exception.Message)); trying again in $($try * 10) s"
+                Start-Sleep -Seconds ($try * 10)
+            }
+        }
     }
+    Move-Item $LangsPartial $LangsDir
 }
 
 # DependencyControl, which the installer offers as a component of its own
