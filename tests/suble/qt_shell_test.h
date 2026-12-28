@@ -509,6 +509,27 @@ private Q_SLOTS:
 		QCOMPARE(w.document().LineCount(), lines + 2);
 	}
 
+	void lightModeOverADarkDesktop() {
+		// Ubuntu set to Dark hands the AppImage's Qt a dark palette; choosing Light must still give a
+		// light window, and Dark a dark one again (the switch worked only on a light desktop)
+		using namespace suble_qt;
+		const QPalette before = QApplication::palette();
+		const theme::Mode mode = theme::Current();
+		QPalette desktop(QColor(0x30, 0x30, 0x30), QColor(0x30, 0x30, 0x30));   // what a dark desktop gives
+		desktop.setColor(QPalette::WindowText, Qt::white);
+		QApplication::setPalette(desktop);
+		theme::SetCurrent(theme::Mode::Light);
+		theme::Apply();
+		QVERIFY(QApplication::palette().color(QPalette::Window).lightness() >= 128);
+		QVERIFY(QApplication::palette().color(QPalette::WindowText).lightness() < 128);
+		theme::SetCurrent(theme::Mode::Dark);
+		theme::Apply();
+		QVERIFY(QApplication::palette().color(QPalette::Window).lightness() < 128);
+		theme::SetCurrent(mode);
+		QApplication::setPalette(before);
+		theme::Apply();
+	}
+
 	void bubbleBarButtonsSayWhatTheyDo() {
 		// every button and toggle under the screen has a tooltip, Renumber included
 		MainWindow w;
