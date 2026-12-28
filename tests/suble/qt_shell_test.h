@@ -41,6 +41,7 @@
 
 #include <QDesktopServices>
 #include <QUrl>
+#include <QToolTip>
 #include <QDialogButtonBox>
 #include <QPlainTextEdit>
 #include <QValidator>
@@ -507,6 +508,27 @@ private Q_SLOTS:
 		QCOMPARE(w.document().LineCount(), lines + 1);
 		QTest::keyClick(w.editBox(), Qt::Key_Y, Qt::ControlModifier);
 		QCOMPARE(w.document().LineCount(), lines + 2);
+	}
+
+	void toolTipsAreSolid() {
+		// a see-through tooltip colour (Qt 6.8's Windows 11 dark set) is made solid as the tooltip comes
+		// up, so the page or the text under it doesn't show through; Aegisub's are the system's, solid
+		using namespace suble_qt;
+		theme::Apply();
+		const QPalette saved = QToolTip::palette();
+		QPalette seeThrough = saved;
+		seeThrough.setColor(QPalette::ToolTipBase, QColor(255, 255, 255, 0x12));
+		QToolTip::setPalette(seeThrough);
+		QWidget owner;
+		owner.show();
+		QToolTip::showText(owner.mapToGlobal(QPoint(5, 5)), "a tip", &owner);
+		QWidget *tip = nullptr;
+		for (QWidget *w : QApplication::topLevelWidgets())
+			if (w->inherits("QTipLabel") && w->isVisible()) tip = w;
+		QVERIFY(tip);
+		QCOMPARE(tip->palette().color(QPalette::ToolTipBase).alpha(), 255);
+		QToolTip::hideText();
+		QToolTip::setPalette(saved);
 	}
 
 	void bubbleBarButtonsSayWhatTheyDo() {

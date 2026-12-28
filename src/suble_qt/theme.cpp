@@ -7,6 +7,8 @@
 #include <QSettings>
 #include <QStyle>
 #include <QStyleHints>
+#include <QEvent>
+#include <QWidget>
 
 namespace suble_qt::theme {
 
@@ -72,6 +74,50 @@ void Apply() {
 		QApplication::setPalette(DarkPalette());
 		ours = true;
 	}
+	MakeToolTipsSolid();
+}
+
+namespace {
+/// A colour laid over another, as it looks there, made solid.
+QColor Over(QColor const &c, QColor const &under) {
+	const double a = c.alphaF();
+	return QColor::fromRgbF(c.redF() * a + under.redF() * (1 - a), c.greenF() * a + under.greenF() * (1 - a),
+	                        c.blueF() * a + under.blueF() * (1 - a));
+}
+
+/// Qt 6.8's Windows 11 style fills a tooltip with its palette's tooltip colour, which in the dark set
+/// lets what is under the tooltip show through: over the page it took the page's colours, over the
+/// edit box the text behind it showed. Aegisub's tooltips are the system's, solid. So as a tooltip
+/// comes up, a see-through colour of its is laid over the window colour, as it looks over a plain
+/// window, and the tooltip is filled with that, solid.
+class SolidToolTips : public QObject {
+public:
+	using QObject::QObject;
+	bool eventFilter(QObject *object, QEvent *event) override {
+		if (event->type() == QEvent::Show && object->inherits("QTipLabel")) {
+			auto *tip = static_cast<QWidget *>(object);
+			QPalette p = tip->palette();
+			const QColor under = QApplication::palette().color(QPalette::Window);
+			bool changed = false;
+			for (QPalette::ColorGroup group : {QPalette::Active, QPalette::Inactive, QPalette::Disabled})
+				for (QPalette::ColorRole role : {QPalette::ToolTipBase, QPalette::Window}) {
+					const QColor c = p.color(group, role);
+					if (c.alpha() == 255) continue;
+					p.setColor(group, role, Over(c, under));
+					changed = true;
+				}
+			if (changed) tip->setPalette(p);
+		}
+		return false;
+	}
+};
+}
+
+void MakeToolTipsSolid() {
+	static SolidToolTips *filter = nullptr;
+	if (filter || !qApp) return;
+	filter = new SolidToolTips(qApp);
+	qApp->installEventFilter(filter);
 }
 
 }
