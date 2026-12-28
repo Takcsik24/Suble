@@ -1162,6 +1162,15 @@ void VisualTools::ReleaseVectorClip() {
 		hover_feature_ = mouse_ ? ClipFeatureAt(*mouse_) : -1;
 		return;
 	}
+	// VisualTool::OnMouseEvent runs UpdateHold once more as the button comes up. For a new bezier this
+	// is what lines its first handle up with the curve: the first pass took its direction from a second
+	// handle that wasn't placed yet, and this one from where the first pass put it (a quarter of the
+	// way from the end), so a curve clicked in starts out straight, its handles at a quarter and three
+	// quarters, as Aegisub's do.
+	if (mouse_ && !spline_.empty() &&
+	    (clip_mode_ == ClipMode::Line || clip_mode_ == ClipMode::Bicubic ||
+	     clip_mode_ == ClipMode::Freehand || clip_mode_ == ClipMode::FreehandSmooth))
+		MoveVectorClip(*mouse_);
 	if (clip_mode_ == ClipMode::Freehand || clip_mode_ == ClipMode::FreehandSmooth) {
 		if (clip_mode_ == ClipMode::FreehandSmooth) spline_.Smooth();
 		MakeClipFeatures();

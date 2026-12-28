@@ -836,12 +836,13 @@ private Q_SLOTS:
 			if (point.square) ++squares;
 		QCOMPARE(squares, 2);
 
-		// Convert turns that curve back into a line, pressed halfway along it, away from its control
-		// points (it runs from 40,60 to 100,600 in script units with its handles at 79.03,190.1 and
-		// 85,465, as Aegisub's UpdateHold puts them; halfway is about 79,328.2)
-		QVERIFY2(line_text().contains("b 79.03 190.1 85 465 100 600"), qPrintable(line_text()));
+		// The curve runs from 40,60 to 100,600 in script units, its handles on the straight line between
+		// them at a quarter and three quarters, as Aegisub leaves a new bezier once the button is up
+		// (its UpdateHold runs again on release). Convert turns it back into a line, pressed halfway
+		// along it, away from its control points.
+		QVERIFY2(line_text().contains("b 55 195 85 465 100 600"), qPrintable(line_text()));
 		w.actionByName("visual/vclip/convert")->setChecked(true);
-		QVERIFY(w.screen()->on_press(0, QPointF(79 / units, 328.2 / units), QPoint(0, 0)));
+		QVERIFY(w.screen()->on_press(0, QPointF(70 / units, 330 / units), QPoint(0, 0)));
 		w.screen()->on_release();
 		squares = 0;
 		for (auto const &point : w.screen()->CurrentToolMarks().front().points)
@@ -1001,6 +1002,15 @@ private Q_SLOTS:
 		w.screen()->on_mouse_over(std::nullopt);   // the point under the mouse is drawn lit instead
 		QCOMPARE(state_of(at(100, 100)), 1);
 		QCOMPARE(state_of(at(300, 400)), 1);   // Alt kept it
+
+		// a bezier clicked in (no drag) starts out straight, its handles at a quarter and three
+		// quarters, as in Aegisub: the shape ends at 300,400 and the click is at 100,400
+		w.actionByName("visual/vclip/bicubic")->setChecked(true);
+		w.visualTools().SetModifiers(false, false);
+		QVERIFY(w.visualTools().Press(0, QPointF(100, 400), QPointF()));
+		w.visualTools().Release();
+		QVERIFY2(QString::fromStdString(w.document().Line(text)->Text.get()).contains("b 250 400 150 400 100 400"),
+		         w.document().Line(text)->Text.get().c_str());
 
 		// a line that already has a clip starts with dragging
 		w.actionByName("visual/drag")->setChecked(true);
