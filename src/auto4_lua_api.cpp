@@ -306,10 +306,14 @@ namespace {
 			PUSH_FIELD(ar_mode);
 			PUSH_FIELD(video_position);
 #undef PUSH_FIELD
-			set_field(L, "audio_file", host->Paths().MakeAbsolute(host->Ass().Properties.audio_file, "?script"));
-			set_field(L, "video_file", host->Paths().MakeAbsolute(host->Ass().Properties.video_file, "?script"));
-			set_field(L, "timecodes_file", host->Paths().MakeAbsolute(host->Ass().Properties.timecodes_file, "?script"));
-			set_field(L, "keyframes_file", host->Paths().MakeAbsolute(host->Ass().Properties.keyframes_file, "?script"));
+			const bool media = host->MediaFileNames();
+			auto media_file = [&](std::string const& name) {
+				return media ? host->Paths().MakeAbsolute(name, "?script") : agi::fs::path();
+			};
+			set_field(L, "audio_file", media_file(host->Ass().Properties.audio_file));
+			set_field(L, "video_file", media_file(host->Ass().Properties.video_file));
+			set_field(L, "timecodes_file", media_file(host->Ass().Properties.timecodes_file));
+			set_field(L, "keyframes_file", media_file(host->Ass().Properties.keyframes_file));
 		}
 		return 1;
 	}

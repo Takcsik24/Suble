@@ -7808,6 +7808,41 @@ end)
 		Autoload(QString());
 	}
 
+	void automationScriptsSeeNoVideoWhateverTheFileRemembers() {
+		// An Aegisub file that remembers its video and audio ("Video File:" in its project garbage) is
+		// still a file with no video in Suble: scripts see none, so one that wants video (ASSWipe)
+		// stays greyed out instead of running and failing for want of it (the owner's choice)
+		using namespace suble_qt;
+		QTemporaryDir dir;
+		QDir(dir.path()).mkpath("autoload");
+		QVERIFY(QFile::copy(QStringLiteral(SUBLE_SOURCE_ROOT "/tests/suble/automation/needs_video.lua"), dir.filePath("autoload/needs_video.lua")));
+		AutomationMessages().clear();
+		Autoload(dir.filePath("autoload"));
+		QFile f(dir.filePath("ep.ass"));
+		QVERIFY(f.open(QIODevice::WriteOnly));
+		f.write("[Script Info]\nScriptType: v4.00+\nPlayResX: 800\nPlayResY: 600\n\n"
+		        "[Aegisub Project Garbage]\nAudio File: ep.mkv\nVideo File: ep.mkv\nKeyframes File: ep.txt\n\n"
+		        "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+		        "Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,Hello\n");
+		f.close();
+		MainWindow w;
+		QVERIFY(w.OpenFile(dir.filePath("ep.ass")));
+		QCOMPARE(QString::fromStdString(w.document().Ass().Properties.video_file), QString("ep.mkv"));   // kept in the file
+		w.show();
+		QAction *item = nullptr;
+		for (QMenu *m : w.findChildren<QMenu *>())
+			for (QAction *a : m->actions())
+				if (a->text() == "Needs video") {
+					item = a;
+					m->popup(QPoint(10, 10));
+					QTest::qWait(50);
+					m->hide();
+				}
+		QVERIFY(item);
+		QVERIFY(!item->isEnabled());
+		Autoload(QString());
+	}
+
 	void automationMacroClipsShowInTheVectorClipTool() {
 		// Shapery's Shape to clip gives a drawing a \clip of its own shape: the vector clip shows it at
 		// once, and an undo takes it away again (Aegisub's VisualToolBase::OnCommit re-reads the line)
