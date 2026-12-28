@@ -2377,15 +2377,42 @@ bool MainWindow::eventFilter(QObject *watched, QEvent *event) {
 		                   bubble_extras_->sizeHint().width() + 20;
 		const bool split = bubble_extra_row_->indexOf(bubble_extras_) >= 0;
 		bool moved = false;
-		if (split && row->width() > needed) {
-			bubble_extra_row_->removeWidget(bubble_extras_);
-			bubble_main_row_->insertWidget(1, bubble_extras_);   // beside Add bubble, before the stretch
-			moved = true;
-		}
-		else if (!split && row->width() < needed) {
-			bubble_main_row_->removeWidget(bubble_extras_);
-			bubble_extra_row_->addWidget(bubble_extras_);
-			moved = true;
+		const bool join = split && row->width() > needed;
+		const bool drop = !split && row->width() < needed;
+		// Taking a line or giving one back changes the room the window asks for, and a desktop can
+		// answer that with a size on the other side of the line, which flips the row back, and so on
+		// (the owner's AppImage, a narrow detached screen). A third flip within a moment is that loop,
+		// not the person resizing: the row then stays as it is until the width leaves the widths the
+		// loop went between.
+		constexpr qint64 kLoopMs = 600;
+		constexpr int kLoopSlack = 48;
+		const int width = row->width();
+		if (bubble_row_frozen_ && (width < bubble_row_band_.first - kLoopSlack || width > bubble_row_band_.second + kLoopSlack))
+			bubble_row_frozen_ = false;
+		if ((join || drop) && !bubble_row_frozen_) {
+			if (!bubble_row_clock_.isValid()) bubble_row_clock_.start();
+			const qint64 now = bubble_row_clock_.elapsed();
+			while (!bubble_row_flips_.empty() && now - bubble_row_flips_.front().first > kLoopMs)
+				bubble_row_flips_.pop_front();
+			if (bubble_row_flips_.size() >= 2) {
+				bubble_row_band_ = {width, width};
+				for (auto const &flip : bubble_row_flips_)
+					bubble_row_band_ = {std::min(bubble_row_band_.first, flip.second), std::max(bubble_row_band_.second, flip.second)};
+				bubble_row_frozen_ = true;
+				bubble_row_flips_.clear();
+			}
+			else {
+				bubble_row_flips_.push_back({now, width});
+				if (join) {
+					bubble_extra_row_->removeWidget(bubble_extras_);
+					bubble_main_row_->insertWidget(1, bubble_extras_);   // beside Add bubble, before the stretch
+				}
+				else {
+					bubble_main_row_->removeWidget(bubble_extras_);
+					bubble_extra_row_->addWidget(bubble_extras_);
+				}
+				moved = true;
+			}
 		}
 		// The row is under the screen, so taking a line or giving one back changes how much height
 		// is left for the picture. The sizing ran before this and measured the row as it was, so it
