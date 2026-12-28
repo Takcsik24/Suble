@@ -677,13 +677,12 @@ files, shared with it through `auto4_host.h`, so a script sees exactly what it s
   the clipboard, `decode_path` (with `?script` for the file's folder), `file_name`, `gettext`,
   `project_properties` and `set_status_text` work as in Aegisub. As in Aegisub with no video or audio
   open, `frame_from_ms`, `ms_from_frame`, `video_size`, `keyframes` and `get_audio_selection` give nothing
-  (risks 5 and 6 below). One step past Aegisub, the owner's choice: `project_properties` gives empty
-  `audio_file`, `video_file`, `timecodes_file` and `keyframes_file` even when an Aegisub file Suble was
-  opened from remembers them (`Video File:` in its project garbage, which is kept in the file). Aegisub
-  hands scripts those names whether the video is open or not; Suble can never open them, so a script
-  that wants a video (ASSWipe, Aegisub-Motion's Trim) stays greyed out, with its reason in the status
-  bar, instead of running and failing for want of it. The host's `MediaFileNames()` says which; Aegisub's
-  own host keeps passing them.
+  (risks 5 and 6 below). An Aegisub file Suble opens can remember its video, audio, timecodes and
+  keyframes (`Video File:` and the rest in its project garbage), and Aegisub hands those names to
+  scripts through `project_properties` whether the video is open or not. Suble can never open them, so
+  it lets go of them as the file opens (the owner's choice) and does not write them back: a script that
+  wants a video (ASSWipe, Aegisub-Motion's Trim) then stays greyed out, with its reason in the status
+  bar, instead of running and failing for want of it. The Lua API is Aegisub's, unchanged.
 - **Bundled**: Aegisub's include files, and of its autoload scripts the ones that suit pages: Clean Tags,
   Strip tags, Add edgeblur and Make fullwidth. Kara-templater, karaoke auto-leadin and select overlaps
   are about karaoke and timing, which Suble does not have, and are left out.

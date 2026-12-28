@@ -7810,8 +7810,8 @@ end)
 
 	void automationScriptsSeeNoVideoWhateverTheFileRemembers() {
 		// An Aegisub file that remembers its video and audio ("Video File:" in its project garbage) is
-		// still a file with no video in Suble: scripts see none, so one that wants video (ASSWipe)
-		// stays greyed out instead of running and failing for want of it (the owner's choice)
+		// still a file with no video in Suble: the names are let go of as it opens, so scripts see
+		// none and one that wants video (ASSWipe) stays greyed out instead of failing (the owner's choice)
 		using namespace suble_qt;
 		QTemporaryDir dir;
 		QDir(dir.path()).mkpath("autoload");
@@ -7827,7 +7827,9 @@ end)
 		f.close();
 		MainWindow w;
 		QVERIFY(w.OpenFile(dir.filePath("ep.ass")));
-		QCOMPARE(QString::fromStdString(w.document().Ass().Properties.video_file), QString("ep.mkv"));   // kept in the file
+		auto const &properties = w.document().Ass().Properties;
+		QVERIFY(properties.video_file.empty() && properties.audio_file.empty() && properties.keyframes_file.empty());
+		QVERIFY(!QString::fromStdString(w.document().ScriptText()).contains("Video File"));   // nor written back
 		w.show();
 		QAction *item = nullptr;
 		for (QMenu *m : w.findChildren<QMenu *>())

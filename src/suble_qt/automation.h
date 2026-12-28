@@ -68,9 +68,6 @@ public:
 	void SetSelection(std::set<AssDialogue *> selection, AssDialogue *active) override;
 	void Commit(std::string const &description, int modification_type) override;
 	bool Status(std::string const &text, int timeout_ms) override;
-	/// Suble never opens a video or audio file, so scripts see none, whatever an Aegisub file it was
-	/// opened from remembers: a script that wants video stays greyed out instead of failing on a name.
-	bool MediaFileNames() const override { return false; }
 
 	void Warn(std::string const &message) override;
 	void Error(std::string const &message) override;

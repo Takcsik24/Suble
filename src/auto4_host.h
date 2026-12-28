@@ -103,10 +103,6 @@ struct Host : Services {
 	virtual int TimeAtFrame(int frame, agi::vfr::Time type) const { (void)frame; (void)type; return 0; }
 	virtual std::vector<int> Keyframes() const { return {}; }
 	virtual std::optional<std::pair<int, int>> AudioSelection() const { return std::nullopt; }
-	/// Whether aegisub.project_properties hands scripts the audio, video, timecodes and keyframes
-	/// files the subtitles remember. Aegisub does; a host that can never open them (Suble) does not,
-	/// so a script that wants a video sees none rather than a name it cannot use.
-	virtual bool MediaFileNames() const { return true; }
 
 	/// Null when there is no UI; script dialogs then count as cancelled
 	virtual DialogRunner *Dialogs() { return nullptr; }

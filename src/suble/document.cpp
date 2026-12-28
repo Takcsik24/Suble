@@ -71,10 +71,24 @@ void Document::ResetHistory() {
 	rows_valid_ = false;
 }
 
+namespace {
+/// Suble never opens a video, an audio file, timecodes or keyframes, so the ones an Aegisub file
+/// remembers in its project garbage are let go of as it opens (the owner's choice): scripts then see
+/// none, as Aegisub's project_properties shows them, and one that wants a video (ASSWipe) stays
+/// greyed out instead of running and failing for want of it. They are not written back either.
+void ForgetMedia(AssFile &ass) {
+	ass.Properties.audio_file.clear();
+	ass.Properties.video_file.clear();
+	ass.Properties.timecodes_file.clear();
+	ass.Properties.keyframes_file.clear();
+}
+}
+
 bool Document::OpenScript(std::string const& text, std::string &error) {
 	auto ass = std::make_unique<AssFile>();
 	Preserved keep;
 	if (!ParseScript(text, *ass, keep, error)) return false;
+	ForgetMedia(*ass);
 	ass_ = std::move(ass);
 	keep_ = std::move(keep);
 	project_ = Project{};
@@ -92,6 +106,7 @@ bool Document::OpenProject(std::string const& bytes, std::string &error) {
 	auto ass = std::make_unique<AssFile>();
 	Preserved keep;
 	if (!ParseScript(loaded->script, *ass, keep, error)) return false;
+	ForgetMedia(*ass);
 	ass_ = std::move(ass);
 	keep_ = std::move(keep);
 	loaded->script.clear();
