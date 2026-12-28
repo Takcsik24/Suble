@@ -570,6 +570,55 @@ private Q_SLOTS:
 		QVERIFY(!w.visualTools().Press(0, at, at));
 	}
 
+	void dragToolMovesEverySelectedLine() {
+		// The owner's two gradient lines, both selected: Aegisub's drag tool moves every selected line
+		// by the step the grabbed one takes (VisualToolDrag); a click on one of them without moving
+		// picks it alone, and a line outside the selection becomes the selection
+		QTemporaryDir dir;
+		MainWindow w;
+		QVERIFY(w.OpenFile(WriteAssNoBubbles(dir)));
+		QVERIFY(w.OpenImages(WriteImages(dir, 1, 400, 600)));
+		auto &doc = w.document();
+		const std::string drawing = "\\fscx100\\fscy100\\frz0\\p1}m -496.67 256 l 235.33 256 235.33 472 -496.67 472";
+		doc.SetLineText(0, "{\\an2\\pos(400,500)\\c&H000000&" + drawing);
+		const int second = doc.InsertLine(1);
+		doc.SetLineText(second, "{\\an2\\pos(400,500)\\c&HFFFFFF&" + drawing);
+		const int third = doc.InsertLine(2);
+		doc.SetLineText(third, "{\\an5\\pos(100,100)}Other");
+		doc.SetSelection({0, second}, second);
+		w.actionByName("visual/drag")->setChecked(true);
+		auto& tools = w.visualTools();
+		auto pos_of = [&](int row) { return tools.LinePosition(*doc.Line(row)); };
+
+		// grab the selected one and drag: both move, the other line stays
+		QVERIFY(tools.Press(0, pos_of(second), QPointF()));
+		tools.Move(pos_of(second) + QPointF(30, -20), QPointF());
+		tools.Release();
+		QCOMPARE(pos_of(0), QPointF(430, 480));
+		QCOMPARE(pos_of(second), QPointF(430, 480));
+		QCOMPARE(pos_of(third), QPointF(100, 100));
+		QCOMPARE(doc.Selection().size(), size_t(2));
+		QCOMPARE(QString::fromStdString(doc.UndoDescription()), QString("visual typesetting"));
+		w.actionByName("edit/undo")->trigger();
+		QCOMPARE(pos_of(0), QPointF(400, 500));   // one undo step for the pair
+		QCOMPARE(pos_of(second), QPointF(400, 500));
+
+		// a click on one of them that moves nothing picks it alone (the two lie on one spot, so the
+		// click takes the upper one, as Aegisub takes the topmost feature)
+		doc.SetSelection({0, second}, 0);
+		QVERIFY(tools.Press(0, pos_of(0), QPointF()));
+		tools.Release();
+		QCOMPARE(doc.Selection(), std::vector<int>{second});
+
+		// a line outside the selection becomes the selection, and alone it moves
+		QVERIFY(tools.Press(0, pos_of(third), QPointF()));
+		tools.Move(pos_of(third) + QPointF(10, 10), QPointF());
+		tools.Release();
+		QCOMPARE(doc.Selection(), std::vector<int>{third});
+		QCOMPARE(pos_of(third), QPointF(110, 110));
+		QCOMPARE(pos_of(0), QPointF(400, 500));
+	}
+
 	void dragToolMovesABubbleWithItsText() {
 		QTemporaryDir dir;
 		MainWindow w;
@@ -7806,6 +7855,60 @@ end)
 		QCOMPARE(w.statusBar()->currentMessage(), QString("A video must be loaded to run Needs video."));
 		menu->hide();
 		Autoload(QString());
+	}
+
+	void automationScriptsSeeNoVideoWhateverTheFileRemembers() {
+		// An Aegisub file that remembers its video and audio ("Video File:" in its project garbage) is
+		// still a file with no video in Suble: the names are let go of as it opens, so scripts see
+		// none and one that wants video (ASSWipe) stays greyed out instead of failing (the owner's choice)
+		using namespace suble_qt;
+		QTemporaryDir dir;
+		QDir(dir.path()).mkpath("autoload");
+		QVERIFY(QFile::copy(QStringLiteral(SUBLE_SOURCE_ROOT "/tests/suble/automation/needs_video.lua"), dir.filePath("autoload/needs_video.lua")));
+		AutomationMessages().clear();
+		Autoload(dir.filePath("autoload"));
+		QFile f(dir.filePath("ep.ass"));
+		QVERIFY(f.open(QIODevice::WriteOnly));
+		f.write("[Script Info]\nScriptType: v4.00+\nPlayResX: 800\nPlayResY: 600\n\n"
+		        "[Aegisub Project Garbage]\nAudio File: ep.mkv\nVideo File: ep.mkv\nKeyframes File: ep.txt\n\n"
+		        "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+		        "Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,Hello\n");
+		f.close();
+		MainWindow w;
+		QVERIFY(w.OpenFile(dir.filePath("ep.ass")));
+		auto const &properties = w.document().Ass().Properties;
+		QVERIFY(properties.video_file.empty() && properties.audio_file.empty() && properties.keyframes_file.empty());
+		QVERIFY(!QString::fromStdString(w.document().ScriptText()).contains("Video File"));   // nor written back
+		w.show();
+		QAction *item = nullptr;
+		for (QMenu *m : w.findChildren<QMenu *>())
+			for (QAction *a : m->actions())
+				if (a->text() == "Needs video") {
+					item = a;
+					m->popup(QPoint(10, 10));
+					QTest::qWait(50);
+					m->hide();
+				}
+		QVERIFY(item);
+		QVERIFY(!item->isEnabled());
+		Autoload(QString());
+	}
+
+	void playResYFitsTheTallestPage() {
+		// Scripts that render lines (SubInspector: Gradient Everything) use a PlayResX by PlayResY frame,
+		// while Suble draws each page at its own height, so the header is kept at the tallest page's
+		// height in script units: 800 wide, a 400 x 600 page is 1200 tall (the owner's choice)
+		QTemporaryDir dir;
+		MainWindow w;
+		QVERIFY(w.OpenFile(WriteAssNoBubbles(dir)));   // PlayResX 800, PlayResY 600
+		QCOMPARE(w.document().Ass().GetScriptInfoAsInt("PlayResY"), 600);   // no pages: left alone
+		QVERIFY(w.OpenImages(WriteImages(dir, 1, 400, 600)));
+		QCOMPARE(w.document().Ass().GetScriptInfoAsInt("PlayResY"), 1200);
+		// a taller page raises it; what Suble draws stays the same, as it never read the header's
+		QTemporaryDir more;
+		QVERIFY(w.AddImagesAsking(WriteImages(more, 1, 400, 1000)));
+		QCOMPARE(w.document().Ass().GetScriptInfoAsInt("PlayResY"), 2000);
+		QVERIFY(QString::fromStdString(w.document().ScriptText()).contains("PlayResY: 2000"));
 	}
 
 	void automationMacroClipsShowInTheVectorClipTool() {

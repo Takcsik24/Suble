@@ -258,6 +258,7 @@ private:
 	std::optional<QPointF> mouse_;   ///< where the mouse is on the active line's page, Aegisub's mouse_pos
 	bool sel_changed_ = false;       ///< the press picked the feature it was on
 	bool feature_moved_ = false;     ///< the feature being held has been moved
+	bool rows_moved_ = false;        ///< the Drag tool's held line has been moved
 	QPointF box_from_, box_to_;
 	bool clip_inverse_ = false;   ///< the line's clip is an \iclip, so the shading is the other way
 	double view_scale_ = 1;

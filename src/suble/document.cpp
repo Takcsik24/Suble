@@ -5,6 +5,7 @@
 #include "ass_style.h"
 
 #include <algorithm>
+#include <cmath>
 #include <iterator>
 #include <set>
 
@@ -71,10 +72,41 @@ void Document::ResetHistory() {
 	rows_valid_ = false;
 }
 
+namespace {
+/// Suble never opens a video, an audio file, timecodes or keyframes, so the ones an Aegisub file
+/// remembers in its project garbage are let go of as it opens (the owner's choice): scripts then see
+/// none, as Aegisub's project_properties shows them, and one that wants a video (ASSWipe) stays
+/// greyed out instead of running and failing for want of it. They are not written back either.
+void ForgetMedia(AssFile &ass) {
+	ass.Properties.audio_file.clear();
+	ass.Properties.video_file.clear();
+	ass.Properties.timecodes_file.clear();
+	ass.Properties.keyframes_file.clear();
+}
+
+/// Suble draws each page at PlayResY = PlayResX * page height / width and pays no heed to the
+/// header's PlayResY. Scripts do: SubInspector (Gradient Everything and others) renders lines in a
+/// PlayResX by PlayResY frame and so missed whatever lay below it on a taller page. So the header is
+/// kept at the tallest page's height in script units (the owner's choice): every page then fits the
+/// frame scripts use, and what Suble draws does not change. A script with no PlayResX, or no pages,
+/// is left alone.
+void FitPlayResY(AssFile &ass, std::vector<PageInfo> const &pages) {
+	const int res_x = ass.GetScriptInfoAsInt("PlayResX");
+	if (res_x <= 0) return;
+	double tallest = 0;
+	for (PageInfo const &page : pages)
+		if (page.width > 0 && page.height > 0) tallest = std::max(tallest, double(page.height) / page.width);
+	if (tallest <= 0) return;
+	const int res_y = int(std::lround(res_x * tallest));
+	if (ass.GetScriptInfoAsInt("PlayResY") != res_y) ass.SetScriptInfo("PlayResY", std::to_string(res_y));
+}
+}
+
 bool Document::OpenScript(std::string const& text, std::string &error) {
 	auto ass = std::make_unique<AssFile>();
 	Preserved keep;
 	if (!ParseScript(text, *ass, keep, error)) return false;
+	ForgetMedia(*ass);
 	ass_ = std::move(ass);
 	keep_ = std::move(keep);
 	project_ = Project{};
@@ -92,10 +124,12 @@ bool Document::OpenProject(std::string const& bytes, std::string &error) {
 	auto ass = std::make_unique<AssFile>();
 	Preserved keep;
 	if (!ParseScript(loaded->script, *ass, keep, error)) return false;
+	ForgetMedia(*ass);
 	ass_ = std::move(ass);
 	keep_ = std::move(keep);
 	loaded->script.clear();
 	project_ = std::move(*loaded);
+	FitPlayResY(*ass_, project_.pages);
 	int count = int(ass_->Events.size());
 	active_row_ = count == 0 ? -1 : std::clamp(project_.editor.selected_line, 0, count - 1);
 	selection_.clear();
@@ -179,6 +213,7 @@ void Document::SetSelection(std::vector<int> rows, int active) {
 
 void Document::Commit(std::string description, DocumentChange::Kind kind, std::vector<int> rows, std::string const& coalesce_id) {
 	rows_valid_ = false;
+	FitPlayResY(*ass_, project_.pages);   // pages may have come or gone, or PlayResX changed
 	const bool was_modified = IsModified();
 
 	// A new commit ends the redo branch
