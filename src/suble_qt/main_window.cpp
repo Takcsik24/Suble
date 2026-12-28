@@ -1394,6 +1394,10 @@ void MainWindow::WireActions() {
 		screen_hovered_ = over;
 		ApplyVisualToolsVisibility();
 	};
+	screen_->on_mouse_over = [this](std::optional<std::pair<size_t, QPointF>> at) {
+		if (at) at->second *= ScriptUnits(at->first);
+		if (tools_.Hover(at)) RefreshToolMarks();
+	};
 	connect(zoom_box_, QOverload<int>::of(&QComboBox::activated), this, [this](int i) { ApplyScale((i + 1) * 0.125, true); });
 	connect(zoom_box_->lineEdit(), &QLineEdit::returnPressed, this, [this] {
 		QString text = zoom_box_->currentText();

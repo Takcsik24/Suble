@@ -250,8 +250,16 @@ The tools reach past the pages. Aegisub's display is the picture and nothing els
   line or a bezier appended where the shape is clicked; convert between the two, insert a point, take
   one away; freehand and smoothed freehand, which hand the tool back to Drag when the button comes up.
   A bezier shows its handles as squares on dashed lines and the shape itself is drawn with the page
-  shaded outside it, or inside it for an `\iclip`. A rectangle `\clip(x1,y1,x2,y2)` is read as the
-  drawing of that rectangle, exactly as Aegisub reads it.
+  shaded outside it, or inside it for an `\iclip`; only the shape is drawn round, not the edge of the
+  page (`DrawMultiPolygon` draws the shade without an outline). A rectangle `\clip(x1,y1,x2,y2)` is
+  read as the drawing of that rectangle, exactly as Aegisub reads it. As in Aegisub, the tool starts
+  in line mode when the line has no clip yet and in drag mode when it has one (`SetToolbar`). It
+  follows the mouse with no button held (`mouse_pos`): the control point under it is lit, and a press
+  on one drags it (and the picked ones with it) in every mode but remove, which deletes it; line and
+  bezier draw dashed lines from the mouse to where the shape began and to where it ends now; convert
+  and insert light up the curve a click would act on, and insert shows where the new point would go.
+  Ctrl-clicking a point adds it to the picked ones or lets it go; a press away from the points lets
+  go of them all unless Alt is down, and in drag mode starts a box that picks what it takes in.
 - Detach Screen takes the screen with its tools bar, seek bar and zoom box into a window of its own,
   which is what Aegisub's `video/detach` does with the whole video box (`dialog_detached_video.cpp`).
   The entry needs pages open, as Aegisub's needs a video (`validator_video_loaded`), and it is a

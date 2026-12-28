@@ -821,10 +821,11 @@ private Q_SLOTS:
 		QCOMPARE(w.visualTools().spline().size(), size_t(5));
 		QVERIFY2(line_text().contains("40 60"), qPrintable(line_text()));
 
-		// Bicubic appends a curve, which brings its two handles with it
+		// Bicubic appends a curve, which brings its two handles with it (pressed away from the control
+		// points, since a press on one drags it in every mode, as in Aegisub)
 		w.actionByName("visual/vclip/bicubic")->setChecked(true);
-		QVERIFY(w.screen()->on_press(0, QPointF(60, 260), QPoint(0, 0)));
-		w.screen()->on_drag(QPointF(80, 280), QPoint(0, 0));
+		QVERIFY(w.screen()->on_press(0, QPointF(30, 290), QPoint(0, 0)));
+		w.screen()->on_drag(QPointF(50, 300), QPoint(0, 0));
 		w.screen()->on_release();
 		QVERIFY2(line_text().contains("b "), qPrintable(line_text()));
 		const size_t curves = w.visualTools().spline().size();
@@ -835,9 +836,10 @@ private Q_SLOTS:
 			if (point.square) ++squares;
 		QCOMPARE(squares, 2);
 
-		// Convert turns that curve back into a line
+		// Convert turns that curve back into a line, pressed halfway along it, away from its control
+		// points (the curve runs from 40,60 to 100,600 in script units; halfway is about 57.5,229)
 		w.actionByName("visual/vclip/convert")->setChecked(true);
-		QVERIFY(w.screen()->on_press(0, QPointF(80, 280), QPoint(0, 0)));
+		QVERIFY(w.screen()->on_press(0, QPointF(57.5 / units, 229 / units), QPoint(0, 0)));
 		w.screen()->on_release();
 		squares = 0;
 		for (auto const &point : w.screen()->CurrentToolMarks().front().points)
@@ -855,14 +857,15 @@ private Q_SLOTS:
 		QCOMPARE(w.visualTools().spline().size(), curves);
 
 		// Freehand draws a chain of lines and hands the tool back to Drag when the button comes up
+		// (started away from the control points: a press on one drags it, as in Aegisub)
 		w.actionByName("visual/vclip/freehand")->setChecked(true);
-		QVERIFY(w.screen()->on_press(0, QPointF(20, 20), QPoint(0, 0)));
-		for (int i = 1; i <= 6; ++i) w.screen()->on_drag(QPointF(20 + i * 60, 20 + i * 60), QPoint(0, 0));
+		QVERIFY(w.screen()->on_press(0, QPointF(150, 20), QPoint(0, 0)));
+		for (int i = 1; i <= 6; ++i) w.screen()->on_drag(QPointF(150 + i * 30, 20 + i * 60), QPoint(0, 0));
 		w.screen()->on_release();
 		QVERIFY(w.visualTools().spline().size() > 3);
 		QVERIFY(w.visualTools().CurrentClipMode() == suble_qt::VisualTools::ClipMode::Drag);
 		QVERIFY(w.actionByName("visual/vclip/drag")->isChecked());
-		QVERIFY2(line_text().contains("\\clip(m 40 40"), qPrintable(line_text()));   // page pixels are two script units here
+		QVERIFY2(line_text().contains("\\clip(m 300 40"), qPrintable(line_text()));   // page pixels are two script units here
 
 		// A rectangle clip is read as the drawing of that rectangle, and an \iclip stays inverted
 		w.document().SetLineText(text, "{\\an5\\pos(400,300)\\iclip(100,100,300,500)}Clip");
@@ -876,6 +879,131 @@ private Q_SLOTS:
 		QVERIFY(w.screen()->on_press(0, QPointF(30, 30), QPoint(0, 0)));
 		w.screen()->on_release();
 		QVERIFY2(line_text().contains("\\iclip(m 100 100"), qPrintable(line_text()));
+	}
+
+	void vectorClipShowsWhatAClickWouldDo() {
+		// Aegisub's VisualToolVectorClip, as the owner compared it: the line tool first when there is no
+		// clip; previews that follow the mouse; the feature under it lit; Ctrl and box picking
+		using suble_qt::VisualTools;
+		QTemporaryDir dir;
+		MainWindow w;
+		w.resize(1200, 900);
+		QVERIFY(w.OpenFile(WriteAssNoBubbles(dir)));
+		QVERIFY(w.OpenImages(WriteImages(dir, 1, 400, 600)));
+		w.AddBubble(*suble::FindShape("rectangle"));
+		w.AddTextForBubble(w.document().ActiveRow());
+		const int text = w.document().ActiveRow();
+		const double units = w.ScriptUnits(0);
+		auto at = [&](double x, double y) { return QPointF(x / units, y / units); };   // script units to page pixels
+		auto hover = [&](double x, double y) { w.screen()->on_mouse_over(std::pair{size_t(0), at(x, y)}); };
+		auto marks = [&] { return w.screen()->CurrentToolMarks().front(); };   // in page pixels
+		auto count = [&](VisualTools::Shape::Kind kind, bool dashed) {
+			int n = 0;
+			for (auto const &shape : marks().shapes) if (shape.kind == kind && shape.dashed == dashed) ++n;
+			return n;
+		};
+		w.document().SetLineText(text, "{\\an5\\pos(400,300)}Clip");
+		w.document().SetSelection({text}, text);
+
+		// SetToolbar: no clip yet, so the line tool comes first
+		w.actionByName("visual/vector_clip")->setChecked(true);
+		QVERIFY(w.visualTools().CurrentClipMode() == VisualTools::ClipMode::Line);
+		QVERIFY(w.actionByName("visual/vclip/line")->isChecked());
+
+		// two points in, the mouse has a dashed line to the first and to the last
+		QVERIFY(w.screen()->on_press(0, at(100, 100), QPoint()));
+		w.screen()->on_release();
+		QVERIFY(w.screen()->on_press(0, at(300, 100), QPoint()));
+		w.screen()->on_release();
+		hover(300, 400);
+		QCOMPARE(count(VisualTools::Shape::Kind::Line, true), 2);
+		// and none once it has left the screen
+		w.screen()->on_mouse_over(std::nullopt);
+		QCOMPARE(count(VisualTools::Shape::Kind::Line, true), 0);
+		QVERIFY(w.screen()->on_press(0, at(300, 400), QPoint()));
+		w.screen()->on_release();
+		QCOMPARE(w.visualTools().spline().size(), size_t(3));
+
+		// the shade has no outline of its own: only the clip's polygon is drawn round
+		bool shade = false;
+		for (auto const &shape : marks().shapes) if (shape.kind == VisualTools::Shape::Kind::Shade) shade = true;
+		QVERIFY(shade);
+
+		// Convert and Insert light up the curve under the mouse; Insert shows where the point would go
+		w.actionByName("visual/vclip/convert")->setChecked(true);
+		hover(200, 102);
+		int lit = 0;
+		for (auto const &shape : marks().shapes)
+			if (shape.kind == VisualTools::Shape::Kind::Polyline && shape.pen == VisualTools::Ink::HighlightSecondary) {
+				++lit;
+				QCOMPARE(shape.points.front(), at(100, 100));
+				QCOMPARE(shape.points.back(), at(300, 100));
+			}
+		QCOMPARE(lit, 1);
+		w.actionByName("visual/vclip/insert")->setChecked(true);
+		hover(200, 104);
+		bool preview = false;
+		for (auto const &shape : marks().shapes)
+			if (shape.kind == VisualTools::Shape::Kind::Circle && shape.radius == 4) {
+				preview = true;
+				QCOMPARE(shape.points.front(), at(200, 100));   // on the line, under the mouse
+			}
+		QVERIFY(preview);
+
+		// Remove (and every mode) lights the control point under the mouse; nothing is lit off it
+		w.actionByName("visual/vclip/remove")->setChecked(true);
+		hover(301, 399);
+		auto state_of = [&](QPointF where) {
+			for (auto const &point : marks().points) if (point.at == where) return point.state;
+			return -1;
+		};
+		QCOMPARE(state_of(at(300, 400)), 2);
+		hover(200, 300);
+		QCOMPARE(state_of(at(300, 400)), 0);
+
+		// Drag: a click picks a point, Ctrl adds another and Ctrl-clicking it again lets it go
+		w.actionByName("visual/vclip/drag")->setChecked(true);
+		w.visualTools().SetModifiers(false, false);
+		QVERIFY(w.screen()->on_press(0, at(100, 100), QPoint()));
+		w.screen()->on_release();
+		w.screen()->on_mouse_over(std::nullopt);
+		QCOMPARE(state_of(at(100, 100)), 1);
+		w.screen()->on_press = nullptr;   // keep the window's handler from resetting the keys
+		w.visualTools().SetModifiers(true, false);
+		QVERIFY(w.visualTools().Press(0, QPointF(300, 100), QPointF()));
+		w.visualTools().Release();
+		w.screen()->on_mouse_over(std::nullopt);   // the point under the mouse is drawn lit instead
+		QCOMPARE(state_of(at(100, 100)), 1);
+		QCOMPARE(state_of(at(300, 100)), 1);
+		QVERIFY(w.visualTools().Press(0, QPointF(300, 100), QPointF()));
+		w.visualTools().Release();
+		w.screen()->on_mouse_over(std::nullopt);   // the point under the mouse is drawn lit instead
+		QCOMPARE(state_of(at(300, 100)), 0);
+		QCOMPARE(state_of(at(100, 100)), 1);
+
+		// a box picks what it takes in; started away from the points it lets go of the others first,
+		// unless Alt is down
+		w.visualTools().SetModifiers(false, false);
+		QVERIFY(w.visualTools().Press(0, QPointF(250, 350), QPointF()));
+		w.visualTools().Move(QPointF(350, 450), QPointF());
+		w.visualTools().Release();
+		w.screen()->on_mouse_over(std::nullopt);   // the point under the mouse is drawn lit instead
+		QCOMPARE(state_of(at(300, 400)), 1);
+		QCOMPARE(state_of(at(100, 100)), 0);
+		w.visualTools().SetModifiers(false, false, true);
+		QVERIFY(w.visualTools().Press(0, QPointF(50, 50), QPointF()));
+		w.visualTools().Move(QPointF(150, 150), QPointF());
+		w.visualTools().Move(QPointF(60, 60), QPointF());   // the box leaves the point again: it is let go
+		w.visualTools().Move(QPointF(150, 150), QPointF());
+		w.visualTools().Release();
+		w.screen()->on_mouse_over(std::nullopt);   // the point under the mouse is drawn lit instead
+		QCOMPARE(state_of(at(100, 100)), 1);
+		QCOMPARE(state_of(at(300, 400)), 1);   // Alt kept it
+
+		// a line that already has a clip starts with dragging
+		w.actionByName("visual/drag")->setChecked(true);
+		w.actionByName("visual/vector_clip")->setChecked(true);
+		QVERIFY(w.visualTools().CurrentClipMode() == VisualTools::ClipMode::Drag);
 	}
 
 	void vectorClipFollowsChangesToTheLine() {

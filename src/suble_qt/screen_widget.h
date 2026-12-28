@@ -86,6 +86,9 @@ public:
 	std::function<void(int, QPoint)> on_zoom_wheel;
 	/// True when the mouse comes over the screen, false when it leaves it (Aegisub's visual tools autohide).
 	std::function<void(bool)> on_hover;
+	/// The mouse moved over the screen with no button held (the page it is over and where on it, in
+	/// image pixels), or left it: the visual tools follow it, as Aegisub's track mouse_pos.
+	std::function<void(std::optional<std::pair<size_t, QPointF>>)> on_mouse_over;
 
 	/// A bubble's number box: which page it is on, its top-left corner in page pixels, and the number.
 	struct BubbleMark {

@@ -21,6 +21,7 @@ namespace suble_qt {
 ScreenWidget::ScreenWidget(QWidget *parent) : QAbstractScrollArea(parent) {
 	setFrameShape(QFrame::NoFrame);
 	viewport()->setAutoFillBackground(false);
+	viewport()->setMouseTracking(true);   // the visual tools follow the mouse without a button held
 	SetScrollStep(scroll_step_);
 	connect(verticalScrollBar(), &QScrollBar::valueChanged, this, [this] { OnScrolled(); });
 	connect(horizontalScrollBar(), &QScrollBar::valueChanged, this, [this] { viewport()->update(); });
@@ -393,15 +394,25 @@ void ScreenWidget::DrawToolMarks(QPainter &p) {
 				QPainterPath shade;
 				shade.addRect(QRectF(page));
 				QPainterPath hole;
+				hole.setFillRule(Qt::WindingFill);   // nonzero winding, as Aegisub's stencil and VSFilter
+				std::vector<QPolygonF> outlines;
 				size_t at = 0;
 				for (int count : shape.counts) {
 					QPolygonF polygon;
 					for (int i = 0; i < count && at < shape.points.size(); ++i, ++at)
 						polygon << to_view(shape.points[at]);
 					hole.addPolygon(polygon);
+					hole.closeSubpath();
+					outlines.push_back(polygon);
 				}
-				hole.closeSubpath();
+				// OpenGLWrapper::DrawMultiPolygon: the shade has no outline of its own, so the edge of
+				// the page is not drawn; the line goes round the clip's polygons alone
+				const QPen pen = p.pen();
+				p.setPen(Qt::NoPen);
 				p.drawPath(shape.inverted ? hole : shade.subtracted(hole));
+				p.setPen(pen);
+				p.setBrush(Qt::NoBrush);
+				for (QPolygonF const &polygon : outlines) p.drawPolygon(polygon);
 				break;
 			}
 			}
@@ -538,6 +549,7 @@ bool ScreenWidget::viewportEvent(QEvent *event) {
 	// Aegisub video_display: the visual tools can hide while the mouse is away from the video.
 	if (event->type() == QEvent::Enter && on_hover) on_hover(true);
 	else if (event->type() == QEvent::Leave && on_hover) on_hover(false);
+	if (event->type() == QEvent::Leave && on_mouse_over) on_mouse_over(std::nullopt);
 	return QAbstractScrollArea::viewportEvent(event);
 }
 
@@ -674,6 +686,10 @@ void ScreenWidget::mouseMoveEvent(QMouseEvent *event) {
 		on_drag(on_page, event->pos());
 		event->accept();
 		return;
+	}
+	if (!panning_ && on_mouse_over && !(event->buttons() & Qt::LeftButton)) {
+		const auto where = PointForTools(event->pos());
+		on_mouse_over(std::pair{where.first, where.second});
 	}
 	if (panning_) {
 		QPoint d = event->pos() - pan_from_;
