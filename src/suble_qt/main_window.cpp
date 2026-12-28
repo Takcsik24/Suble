@@ -2381,10 +2381,12 @@ bool MainWindow::eventFilter(QObject *watched, QEvent *event) {
 		const bool drop = !split && row->width() < needed;
 		// Taking a line or giving one back changes the room the window asks for, and a desktop can
 		// answer that with a size on the other side of the line, which flips the row back, and so on
-		// (the owner's AppImage, a narrow detached screen). A third flip within a moment is that loop,
-		// not the person resizing: the row then stays as it is until the width leaves the widths the
-		// loop went between.
-		constexpr qint64 kLoopMs = 600;
+		// (the owner's AppImage, a narrow detached screen). A fourth flip within a quarter of a second is
+		// that loop, not the person resizing nor a zoom step (on Windows one step resizes the window in
+		// stages and can flip the row twice on its way): the row then stays as it is until the width
+		// leaves the widths the loop went between.
+		constexpr qint64 kLoopMs = 250;
+		constexpr size_t kLoopFlips = 3;   // flips let through before the next is taken for the loop
 		constexpr int kLoopSlack = 48;
 		const int width = row->width();
 		if (bubble_row_frozen_ && (width < bubble_row_band_.first - kLoopSlack || width > bubble_row_band_.second + kLoopSlack))
@@ -2394,7 +2396,7 @@ bool MainWindow::eventFilter(QObject *watched, QEvent *event) {
 			const qint64 now = bubble_row_clock_.elapsed();
 			while (!bubble_row_flips_.empty() && now - bubble_row_flips_.front().first > kLoopMs)
 				bubble_row_flips_.pop_front();
-			if (bubble_row_flips_.size() >= 2) {
+			if (bubble_row_flips_.size() >= kLoopFlips) {
 				bubble_row_band_ = {width, width};
 				for (auto const &flip : bubble_row_flips_)
 					bubble_row_band_ = {std::min(bubble_row_band_.first, flip.second), std::max(bubble_row_band_.second, flip.second)};
