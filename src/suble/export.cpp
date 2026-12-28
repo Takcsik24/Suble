@@ -15,9 +15,8 @@
 namespace suble {
 
 std::vector<ExportFilterInfo> ExportFilters() {
-	// Same names, descriptions and priorities as Aegisub (export_fixstyle.cpp, cleantags-autoload.lua).
+	// Same name, description and priority as Aegisub (export_fixstyle.cpp).
 	return {
-		{"Clean Tags", "Cleans subtitle lines by merging duplicate tags and removing unnecessary ones.", 0, false},
 		{"Fix Styles", "Fixes styles by replacing any style that isn't available on file with Default.", -5000, true},
 	};
 }
@@ -53,7 +52,8 @@ std::string Normalise(std::string const& text, std::string const& newline) {
 }
 
 bool ExportBytes(Document const& doc, ExportFormat format, std::vector<std::string> const& filters,
-                 std::string const& encoding, std::string &out, std::string &error) {
+                 std::string const& encoding, std::string &out, std::string &error,
+                 std::function<void(std::string const &name, AssFile &subs)> const &run_filter) {
 	std::string text;
 	if (format == ExportFormat::Txt) {
 		text = ExportText(doc.Ass());
@@ -62,7 +62,7 @@ bool ExportBytes(Document const& doc, ExportFormat format, std::vector<std::stri
 		AssFile copy(doc.Ass());
 		for (auto const& name : filters) {
 			if (name == "Fix Styles") FixStyles(copy);
-			// "Clean Tags" is not available without the Lua host; it is skipped.
+			else if (run_filter) run_filter(name, copy);
 		}
 		text = WriteScript(copy, doc.Keep());
 	}

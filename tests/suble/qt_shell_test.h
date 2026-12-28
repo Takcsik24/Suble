@@ -25,12 +25,25 @@
 #include "../../src/suble_qt/translation_assistant_dialog.h"
 #include "../../src/suble_qt/icons.h"
 #include "../../src/suble_qt/main_window.h"
+#include "../../src/suble_qt/automation.h"
+#if !defined(_WIN32)
+#include <dlfcn.h>
+#endif
+#include "../../src/suble_qt/automation_dialog.h"
+#include "../../src/suble_qt/progress_dialog.h"
+#include "../../src/suble_qt/script_dialog.h"
+#include "../../src/suble_qt/style_editor_dialog.h"
 #include "../../src/suble_qt/screen_widget.h"
 #include "../../src/suble_qt/colours.h"
 #include "../../src/suble_qt/grid_delegate.h"
 #include "../../src/suble_qt/syntax_highlighter.h"
 #include "../../src/suble_qt/theme.h"
 
+#include <QDesktopServices>
+#include <QUrl>
+#include <QDialogButtonBox>
+#include <QPlainTextEdit>
+#include <QValidator>
 #include <QAction>
 #include <QComboBox>
 #include <QTextLayout>
@@ -84,6 +97,7 @@
 #include <QTextCursor>
 #include <QListWidget>
 #include <QMenu>
+#include <QTimer>
 #include <QMenuBar>
 #include <QPlainTextEdit>
 #include <QImage>
@@ -126,6 +140,12 @@ static QRect DeviceRect(QRect const &logical, QImage const &grabbed) {
 
 class ShellTest : public QObject {
 	Q_OBJECT
+public Q_SLOTS:
+	/// Stands in for the file manager: what QDesktopServices was asked to open (not a test case, as
+	/// QtTest runs the private slots only).
+	void openedUrl(QUrl const &url) { opened_urls_ << url; }
+private:
+	QList<QUrl> opened_urls_;
 private Q_SLOTS:
 	void initTestCase() {
 		suble_qt::InitCore();
@@ -134,6 +154,12 @@ private Q_SLOTS:
 		QSettings().setValue("screen/fit_widest", false);   // the other tests set their own zoom; one test turns it on
 		// Aegisub copies a file as it was when it opens it; the test that checks that turns it on.
 		QSettings().setValue("autosave/backup", false);
+		// Automation's errors and warnings come here instead of a message box that would wait for a click
+		suble_qt::automation::SetMessageHandler([](QString const &message, bool error) {
+			AutomationMessages() << (error ? "E " : "W ") + message;
+		});
+		// Aegisub's include files, which the scripts include, from the source tree
+		QSettings().setValue("path/automation/include", QStringLiteral(SUBLE_SOURCE_ROOT "/automation/include/"));
 	}
 
 	/// After every test, whatever it did or where it stopped. A test that fails part way through never
@@ -483,6 +509,67 @@ private Q_SLOTS:
 		QCOMPARE(w.document().LineCount(), lines + 2);
 	}
 
+	void lightModeOverADarkDesktop() {
+		// Ubuntu set to Dark hands the AppImage's Qt a dark palette; choosing Light must still give a
+		// light window, and Dark a dark one again (the switch worked only on a light desktop)
+		using namespace suble_qt;
+		const QPalette before = QApplication::palette();
+		const theme::Mode mode = theme::Current();
+		QPalette desktop(QColor(0x30, 0x30, 0x30), QColor(0x30, 0x30, 0x30));   // what a dark desktop gives
+		desktop.setColor(QPalette::WindowText, Qt::white);
+		QApplication::setPalette(desktop);
+		theme::SetCurrent(theme::Mode::Light);
+		theme::Apply();
+		QVERIFY(QApplication::palette().color(QPalette::Window).lightness() >= 128);
+		QVERIFY(QApplication::palette().color(QPalette::WindowText).lightness() < 128);
+		theme::SetCurrent(theme::Mode::Dark);
+		theme::Apply();
+		QVERIFY(QApplication::palette().color(QPalette::Window).lightness() < 128);
+		theme::SetCurrent(mode);
+		QApplication::setPalette(before);
+		theme::Apply();
+	}
+
+	void bubbleBarButtonsSayWhatTheyDo() {
+		// every button and toggle under the screen has a tooltip, Renumber included
+		MainWindow w;
+		for (const char *name : {"bubbleNumbersBox", "linkedMoveBox", "renumberButton", "fitButton", "fitAllButton"}) {
+			auto *widget = w.findChild<QWidget *>(name);
+			QVERIFY2(widget, name);
+			QVERIFY2(!widget->toolTip().isEmpty(), name);
+		}
+	}
+
+	void visualToolsLeaveCommentedLinesAlone() {
+		// Aegisub's tools work on displayed lines only (VisualToolBase::IsDisplayed: not a comment), so a
+		// commented line shows no feature and can't be grabbed, as Merge Drawings' commented originals
+		QTemporaryDir dir;
+		MainWindow w;
+		w.resize(1200, 800);
+		QVERIFY(w.OpenFile(WriteAssNoBubbles(dir)));
+		QVERIFY(w.OpenImages(WriteImages(dir, 1, 400, 600)));
+		w.AddBubble(*suble::FindShape("rounded"));
+		const int bubble = w.document().ActiveRow();
+		w.actionByName("visual/drag")->setChecked(true);
+		const auto handles = [&] { return w.screen()->CurrentToolMarks().empty() ? size_t(0) : w.screen()->CurrentToolMarks().front().handles.size(); };
+		const size_t shown = handles();
+		QVERIFY(shown >= 1);
+		const QPointF at = w.visualTools().LinePosition(*w.document().Line(bubble));
+
+		w.document().Edit();
+		w.document().Line(bubble)->Comment = true;
+		w.document().Commit("comment", suble::DocumentChange::Kind::LineText, {bubble});
+		QCOMPARE(handles(), shown - 1);
+		w.document().SetSelection({}, -1);
+		QVERIFY(!w.visualTools().Press(0, at, at));   // nothing else is there to grab
+
+		// a commented active line has no clip to draw, as Aegisub's active_line is null then
+		w.document().SetSelection({bubble}, bubble);
+		w.actionByName("visual/vector_clip")->setChecked(true);
+		QVERIFY(w.screen()->CurrentToolMarks().empty() || w.screen()->CurrentToolMarks().front().handles.empty());
+		QVERIFY(!w.visualTools().Press(0, at, at));
+	}
+
 	void dragToolMovesABubbleWithItsText() {
 		QTemporaryDir dir;
 		MainWindow w;
@@ -755,10 +842,11 @@ private Q_SLOTS:
 		QCOMPARE(w.visualTools().spline().size(), size_t(5));
 		QVERIFY2(line_text().contains("40 60"), qPrintable(line_text()));
 
-		// Bicubic appends a curve, which brings its two handles with it
+		// Bicubic appends a curve, which brings its two handles with it (pressed away from the control
+		// points, since a press on one drags it in every mode, as in Aegisub)
 		w.actionByName("visual/vclip/bicubic")->setChecked(true);
-		QVERIFY(w.screen()->on_press(0, QPointF(60, 260), QPoint(0, 0)));
-		w.screen()->on_drag(QPointF(80, 280), QPoint(0, 0));
+		QVERIFY(w.screen()->on_press(0, QPointF(30, 290), QPoint(0, 0)));
+		w.screen()->on_drag(QPointF(50, 300), QPoint(0, 0));
 		w.screen()->on_release();
 		QVERIFY2(line_text().contains("b "), qPrintable(line_text()));
 		const size_t curves = w.visualTools().spline().size();
@@ -769,9 +857,13 @@ private Q_SLOTS:
 			if (point.square) ++squares;
 		QCOMPARE(squares, 2);
 
-		// Convert turns that curve back into a line
+		// The curve runs from 40,60 to 100,600 in script units, its handles on the straight line between
+		// them at a quarter and three quarters, as Aegisub leaves a new bezier once the button is up
+		// (its UpdateHold runs again on release). Convert turns it back into a line, pressed halfway
+		// along it, away from its control points.
+		QVERIFY2(line_text().contains("b 55 195 85 465 100 600"), qPrintable(line_text()));
 		w.actionByName("visual/vclip/convert")->setChecked(true);
-		QVERIFY(w.screen()->on_press(0, QPointF(80, 280), QPoint(0, 0)));
+		QVERIFY(w.screen()->on_press(0, QPointF(70 / units, 330 / units), QPoint(0, 0)));
 		w.screen()->on_release();
 		squares = 0;
 		for (auto const &point : w.screen()->CurrentToolMarks().front().points)
@@ -789,14 +881,15 @@ private Q_SLOTS:
 		QCOMPARE(w.visualTools().spline().size(), curves);
 
 		// Freehand draws a chain of lines and hands the tool back to Drag when the button comes up
+		// (started away from the control points: a press on one drags it, as in Aegisub)
 		w.actionByName("visual/vclip/freehand")->setChecked(true);
-		QVERIFY(w.screen()->on_press(0, QPointF(20, 20), QPoint(0, 0)));
-		for (int i = 1; i <= 6; ++i) w.screen()->on_drag(QPointF(20 + i * 60, 20 + i * 60), QPoint(0, 0));
+		QVERIFY(w.screen()->on_press(0, QPointF(150, 20), QPoint(0, 0)));
+		for (int i = 1; i <= 6; ++i) w.screen()->on_drag(QPointF(150 + i * 30, 20 + i * 60), QPoint(0, 0));
 		w.screen()->on_release();
 		QVERIFY(w.visualTools().spline().size() > 3);
 		QVERIFY(w.visualTools().CurrentClipMode() == suble_qt::VisualTools::ClipMode::Drag);
 		QVERIFY(w.actionByName("visual/vclip/drag")->isChecked());
-		QVERIFY2(line_text().contains("\\clip(m 40 40"), qPrintable(line_text()));   // page pixels are two script units here
+		QVERIFY2(line_text().contains("\\clip(m 300 40"), qPrintable(line_text()));   // page pixels are two script units here
 
 		// A rectangle clip is read as the drawing of that rectangle, and an \iclip stays inverted
 		w.document().SetLineText(text, "{\\an5\\pos(400,300)\\iclip(100,100,300,500)}Clip");
@@ -810,6 +903,196 @@ private Q_SLOTS:
 		QVERIFY(w.screen()->on_press(0, QPointF(30, 30), QPoint(0, 0)));
 		w.screen()->on_release();
 		QVERIFY2(line_text().contains("\\iclip(m 100 100"), qPrintable(line_text()));
+	}
+
+	void vectorClipShowsWhatAClickWouldDo() {
+		// Aegisub's VisualToolVectorClip, as the owner compared it: the line tool first when there is no
+		// clip; previews that follow the mouse; the feature under it lit; Ctrl and box picking
+		using suble_qt::VisualTools;
+		QTemporaryDir dir;
+		MainWindow w;
+		w.resize(1200, 900);
+		QVERIFY(w.OpenFile(WriteAssNoBubbles(dir)));
+		QVERIFY(w.OpenImages(WriteImages(dir, 1, 400, 600)));
+		w.AddBubble(*suble::FindShape("rectangle"));
+		w.AddTextForBubble(w.document().ActiveRow());
+		const int text = w.document().ActiveRow();
+		const double units = w.ScriptUnits(0);
+		auto at = [&](double x, double y) { return QPointF(x / units, y / units); };   // script units to page pixels
+		auto hover = [&](double x, double y) { w.screen()->on_mouse_over(std::pair{size_t(0), at(x, y)}); };
+		auto marks = [&] { return w.screen()->CurrentToolMarks().front(); };   // in page pixels
+		auto count = [&](VisualTools::Shape::Kind kind, bool dashed) {
+			int n = 0;
+			for (auto const &shape : marks().shapes) if (shape.kind == kind && shape.dashed == dashed) ++n;
+			return n;
+		};
+		w.document().SetLineText(text, "{\\an5\\pos(400,300)}Clip");
+		w.document().SetSelection({text}, text);
+
+		// SetToolbar: no clip yet, so the line tool comes first
+		w.actionByName("visual/vector_clip")->setChecked(true);
+		QVERIFY(w.visualTools().CurrentClipMode() == VisualTools::ClipMode::Line);
+		QVERIFY(w.actionByName("visual/vclip/line")->isChecked());
+
+		// two points in, the mouse has a dashed line to the first and to the last
+		QVERIFY(w.screen()->on_press(0, at(100, 100), QPoint()));
+		w.screen()->on_release();
+		QVERIFY(w.screen()->on_press(0, at(300, 100), QPoint()));
+		w.screen()->on_release();
+		hover(300, 400);
+		QCOMPARE(count(VisualTools::Shape::Kind::Line, true), 2);
+		// and none once it has left the screen
+		w.screen()->on_mouse_over(std::nullopt);
+		QCOMPARE(count(VisualTools::Shape::Kind::Line, true), 0);
+		QVERIFY(w.screen()->on_press(0, at(300, 400), QPoint()));
+		w.screen()->on_release();
+		QCOMPARE(w.visualTools().spline().size(), size_t(3));
+
+		// the shade has no outline of its own: only the clip's polygon is drawn round
+		bool shade = false;
+		for (auto const &shape : marks().shapes) if (shape.kind == VisualTools::Shape::Kind::Shade) shade = true;
+		QVERIFY(shade);
+
+		// Convert and Insert light up the curve under the mouse; Insert shows where the point would go
+		w.actionByName("visual/vclip/convert")->setChecked(true);
+		hover(200, 102);
+		int lit = 0;
+		for (auto const &shape : marks().shapes)
+			if (shape.kind == VisualTools::Shape::Kind::Polyline && shape.pen == VisualTools::Ink::HighlightSecondary) {
+				++lit;
+				QCOMPARE(shape.points.front(), at(100, 100));
+				QCOMPARE(shape.points.back(), at(300, 100));
+			}
+		QCOMPARE(lit, 1);
+		w.actionByName("visual/vclip/insert")->setChecked(true);
+		hover(200, 104);
+		bool preview = false;
+		for (auto const &shape : marks().shapes)
+			if (shape.kind == VisualTools::Shape::Kind::Circle && shape.radius == 4) {
+				preview = true;
+				QCOMPARE(shape.points.front(), at(200, 100));   // on the line, under the mouse
+			}
+		QVERIFY(preview);
+
+		// Remove (and every mode) lights the control point under the mouse; nothing is lit off it
+		w.actionByName("visual/vclip/remove")->setChecked(true);
+		hover(301, 399);
+		auto state_of = [&](QPointF where) {
+			for (auto const &point : marks().points) if (point.at == where) return point.state;
+			return -1;
+		};
+		QCOMPARE(state_of(at(300, 400)), 2);
+		hover(200, 300);
+		QCOMPARE(state_of(at(300, 400)), 0);
+
+		// Drag: the selection box shows while it is dragged, through the screen alone (it changes no
+		// line, so nothing else redraws the tool), and is gone once the button is up
+		w.actionByName("visual/vclip/drag")->setChecked(true);
+		w.screen()->on_mouse_over(std::nullopt);
+		auto boxes = [&] {
+			int n = 0;
+			for (auto const &shape : marks().shapes) if (shape.kind == VisualTools::Shape::Kind::Rect && shape.dashed) ++n;
+			return n;
+		};
+		QVERIFY(w.screen()->on_press(0, at(250, 350), QPoint()));
+		w.screen()->on_drag(at(350, 450), QPoint());
+		QCOMPARE(boxes(), 1);
+		QCOMPARE(state_of(at(300, 400)), 1);
+		w.screen()->on_release();
+		QCOMPARE(boxes(), 0);
+		QCOMPARE(state_of(at(300, 400)), 1);
+
+		// Drag: a click picks a point, Ctrl adds another and Ctrl-clicking it again lets it go
+		w.visualTools().SetModifiers(false, false);
+		QVERIFY(w.screen()->on_press(0, at(100, 100), QPoint()));
+		w.screen()->on_release();
+		w.screen()->on_mouse_over(std::nullopt);
+		QCOMPARE(state_of(at(100, 100)), 1);
+		w.screen()->on_press = nullptr;   // keep the window's handler from resetting the keys
+		w.visualTools().SetModifiers(true, false);
+		QVERIFY(w.visualTools().Press(0, QPointF(300, 100), QPointF()));
+		w.visualTools().Release();
+		w.screen()->on_mouse_over(std::nullopt);   // the point under the mouse is drawn lit instead
+		QCOMPARE(state_of(at(100, 100)), 1);
+		QCOMPARE(state_of(at(300, 100)), 1);
+		QVERIFY(w.visualTools().Press(0, QPointF(300, 100), QPointF()));
+		w.visualTools().Release();
+		w.screen()->on_mouse_over(std::nullopt);   // the point under the mouse is drawn lit instead
+		QCOMPARE(state_of(at(300, 100)), 0);
+		QCOMPARE(state_of(at(100, 100)), 1);
+
+		// a box picks what it takes in; started away from the points it lets go of the others first,
+		// unless Alt is down
+		w.visualTools().SetModifiers(false, false);
+		QVERIFY(w.visualTools().Press(0, QPointF(250, 350), QPointF()));
+		w.visualTools().Move(QPointF(350, 450), QPointF());
+		w.visualTools().Release();
+		w.screen()->on_mouse_over(std::nullopt);   // the point under the mouse is drawn lit instead
+		QCOMPARE(state_of(at(300, 400)), 1);
+		QCOMPARE(state_of(at(100, 100)), 0);
+		w.visualTools().SetModifiers(false, false, true);
+		QVERIFY(w.visualTools().Press(0, QPointF(50, 50), QPointF()));
+		w.visualTools().Move(QPointF(150, 150), QPointF());
+		w.visualTools().Move(QPointF(60, 60), QPointF());   // the box leaves the point again: it is let go
+		w.visualTools().Move(QPointF(150, 150), QPointF());
+		w.visualTools().Release();
+		w.screen()->on_mouse_over(std::nullopt);   // the point under the mouse is drawn lit instead
+		QCOMPARE(state_of(at(100, 100)), 1);
+		QCOMPARE(state_of(at(300, 400)), 1);   // Alt kept it
+
+		// a bezier clicked in (no drag) starts out straight, its handles at a quarter and three
+		// quarters, as in Aegisub: the shape ends at 300,400 and the click is at 100,400
+		w.actionByName("visual/vclip/bicubic")->setChecked(true);
+		w.visualTools().SetModifiers(false, false);
+		QVERIFY(w.visualTools().Press(0, QPointF(100, 400), QPointF()));
+		w.visualTools().Release();
+		QVERIFY2(QString::fromStdString(w.document().Line(text)->Text.get()).contains("b 250 400 150 400 100 400"),
+		         w.document().Line(text)->Text.get().c_str());
+
+		// a line that already has a clip starts with dragging
+		w.actionByName("visual/drag")->setChecked(true);
+		w.actionByName("visual/vector_clip")->setChecked(true);
+		QVERIFY(w.visualTools().CurrentClipMode() == VisualTools::ClipMode::Drag);
+	}
+
+	void vectorClipFollowsChangesToTheLine() {
+		// Aegisub's VisualToolBase::OnCommit: the clip is read again whenever the lines change, not only
+		// when another line is picked, so a macro's clip (Shapery's Shape to clip), an undo and a redo show
+		QTemporaryDir dir;
+		MainWindow w;
+		w.resize(1200, 900);
+		QVERIFY(w.OpenFile(WriteAssNoBubbles(dir)));
+		QVERIFY(w.OpenImages(WriteImages(dir, 1, 400, 600)));
+		w.AddBubble(*suble::FindShape("rectangle"));
+		w.AddTextForBubble(w.document().ActiveRow());
+		const int text = w.document().ActiveRow();
+		w.document().SetLineText(text, "{\\an5\\pos(400,300)}Clip");
+		w.document().SetSelection({text}, text);
+		w.actionByName("visual/vector_clip")->setChecked(true);
+		QCOMPARE(w.visualTools().spline().size(), size_t(0));
+
+		// the same line gets a clip from outside the tool
+		w.document().SetLineText(text, "{\\an5\\pos(400,300)\\clip(m 100 100 l 300 100 l 300 500 l 100 500)}Clip");
+		QCOMPARE(w.visualTools().spline().size(), size_t(4));
+		QCOMPARE(w.screen()->CurrentToolMarks().front().points.size(), size_t(4));
+
+		w.actionByName("edit/undo")->trigger();
+		QCOMPARE(w.visualTools().spline().size(), size_t(0));
+		w.actionByName("edit/redo")->trigger();
+		QCOMPARE(w.visualTools().spline().size(), size_t(4));
+		QCOMPARE(w.screen()->CurrentToolMarks().front().points.size(), size_t(4));
+
+		// the tool's own edit is kept as drawn, and an undo of it brings the old shape back
+		const double units = w.ScriptUnits(0);
+		QVERIFY(w.screen()->on_press(0, QPointF(300 / units, 100 / units), QPoint(0, 0)));
+		w.screen()->on_drag(QPointF(350 / units, 120 / units), QPoint(0, 0));
+		w.screen()->on_release();
+		const QString moved = QString::fromStdString(w.document().Line(text)->Text.get());
+		QVERIFY2(moved.contains("l 350 120"), qPrintable(moved));
+		w.actionByName("edit/undo")->trigger();
+		QCOMPARE(w.visualTools().spline().size(), size_t(4));
+		QVERIFY(w.screen()->on_press(0, QPointF(300 / units, 100 / units), QPoint(0, 0)));   // the old point is back
+		w.screen()->on_release();
 	}
 
 	void rotationToolsTurnTheLine() {
@@ -2918,7 +3201,7 @@ private Q_SLOTS:
 		QStringList page_titles;
 		for (int i = 0; i < d.findChild<QListWidget *>("optionsPages")->count(); ++i)
 			page_titles << d.findChild<QListWidget *>("optionsPages")->item(i)->text();
-		QCOMPARE(page_titles, (QStringList{"General", "Screen", "Interface", "Colors", "Backup"}));
+		QCOMPARE(page_titles, (QStringList{"General", "Screen", "Interface", "Colors", "Backup", "Automation"}));
 		QCOMPARE(d.DefaultZoomIndex(), 3);   // 50%
 		QCOMPARE(d.WheelAction(0), 7);   // plain wheel scrolls the pages
 		QCOMPARE(d.WheelAction(1), 2);   // Ctrl zooms, as in Aegisub
@@ -3336,7 +3619,7 @@ private Q_SLOTS:
 		QStringList pages;
 		auto *list = d.findChild<QListWidget *>("optionsPages");
 		for (int i = 0; i < list->count(); ++i) pages << list->item(i)->text();
-		QCOMPARE(pages, (QStringList{"General", "Screen", "Interface", "Colors", "Backup"}));
+		QCOMPARE(pages, (QStringList{"General", "Screen", "Interface", "Colors", "Backup", "Automation"}));
 		// Aegisub's syntax and grid colours are all there, with its own values
 		QCOMPARE(d.Colour("Subtitle/Syntax/Tags"), QColor(90, 90, 90));
 		QCOMPARE(d.Colour("Subtitle Grid/Header"), QColor(165, 207, 231));
@@ -3649,17 +3932,17 @@ private Q_SLOTS:
 		QCOMPARE(d.windowTitle(), QString("Export"));
 		QCOMPARE(d.formatBox()->count(), 2);
 		QCOMPARE(d.encodingBox()->currentText(), QString("Unicode (UTF-8)"));
-		QCOMPARE(d.filterList()->count(), 2);
-		QCOMPARE(d.filterList()->item(0)->text(), QString("Clean Tags"));
-		QCOMPARE(d.filterList()->item(1)->text(), QString("Fix Styles"));
+		// with no scripts loaded, only Suble's own filter (the scripts' are in automationExportFilters...)
+		QCOMPARE(d.filterList()->count(), 1);
+		QCOMPARE(d.filterList()->item(0)->text(), QString("Fix Styles"));
 		QCOMPARE(d.SelectedFiltersText(), std::string("Fix Styles"));
 		d.selectNoneButton()->click();
 		QCOMPARE(d.SelectedFiltersText(), std::string());
 		d.selectAllButton()->click();
-		QCOMPARE(d.SelectedFiltersText(), std::string("Fix Styles"));   // Clean Tags is not available yet
-		d.filterList()->setCurrentRow(1);
+		QCOMPARE(d.SelectedFiltersText(), std::string("Fix Styles"));
+		d.filterList()->setCurrentRow(0);
 		QVERIFY(d.descriptionBox()->toPlainText().contains("Fixes styles"));
-		d.moveUpButton()->click();
+		d.moveUpButton()->click();   // the first can go no higher
 		QCOMPARE(d.filterList()->item(0)->text(), QString("Fix Styles"));
 		QVERIFY(d.filterList()->isEnabled());
 		d.formatBox()->setCurrentIndex(1);
@@ -6981,5 +7264,653 @@ private Q_SLOTS:
 		MainWindow empty;
 		QVERIFY(empty.SetImageMode(true));
 		QVERIFY(empty.document().LinkImages());
+	}
+
+	static QStringList &AutomationMessages() {
+		static QStringList messages;
+		return messages;
+	}
+
+	static void WriteText(QString const &path, QByteArray const &text) {
+		QFile f(path);
+		QVERIFY(f.open(QIODevice::WriteOnly));
+		f.write(text);
+	}
+
+	/// Load the scripts in `folder` as the autoload scripts, as at start
+	static void Autoload(QString const &folder) {
+		auto &global = suble_qt::automation::GlobalScripts();
+		global.SetPath(folder);
+		global.Reload();
+	}
+
+	/// Watch for the progress window: once a run is over and left it open for its log, keep the log and
+	/// close it, as the person reading it would.
+	static void CloseProgressWhenDone(QString *log) {
+		suble_qt::automation::SetProgressWindowObserver([log](QWidget *window) {
+			auto *dialog = static_cast<suble_qt::ProgressDialog *>(window);
+			auto *timer = new QTimer(dialog);
+			QObject::connect(timer, &QTimer::timeout, dialog, [dialog, log] {
+				if (dialog->CancelButton()->text() != suble_qt::T("Close")) return;
+				*log = dialog->LogText();
+				dialog->CancelButton()->click();
+			});
+			timer->start(10);
+		});
+	}
+
+	/// The entries of a menu after Aegisub's first two (Automation Manager and the separator)
+	static QStringList MacroEntries(QMenu *menu) {
+		QStringList names;
+		const auto actions = menu->actions();
+		for (int i = 2; i < actions.size(); ++i) names << actions[i]->text();
+		return names;
+	}
+
+	static QAction *MacroEntry(QMenu *menu, QString const &text) {
+		for (QAction *action : menu->actions())
+			if (action->text() == text) return action;
+		return nullptr;
+	}
+
+	void automationRunsTheAutoloadScriptsMacros() {
+		using namespace suble_qt;
+		QTemporaryDir dir;
+		QDir(dir.path()).mkpath("autoload");
+		WriteText(dir.filePath("autoload/test.lua"), R"LUA(
+script_name = "Test macros"
+script_description = "For the tests"
+script_author = "Suble"
+script_version = "1"
+aegisub.register_macro("Upper", "Upper-cases the selected lines", function(subs, sel)
+	for _, i in ipairs(sel) do local l = subs[i]; l.text = l.text:upper(); subs[i] = l end
+	aegisub.set_undo_point("Upper")
+end)
+aegisub.register_macro("Tools/Needs two", "Only with two lines", function() end,
+	function(subs, sel) return #sel == 2, "Select two lines" end)
+aegisub.register_macro("Add line", "Appends a line", function(subs, sel)
+	local l = subs[sel[1]]; l.text = "Added"; subs.append(l)
+	return {#subs}
+end)
+aegisub.register_macro("Fail", "Throws", function() error("broken on purpose") end)
+aegisub.register_macro("Say", "Logs", function()
+	aegisub.debug.out("hello %d", 5)
+	aegisub.debug.out(5, "too detailed")
+end)
+aegisub.register_macro("Measure", "Measures", function(subs, sel)
+	local style
+	for i = 1, #subs do if subs[i].class == "style" then style = subs[i] break end end
+	local w, h = aegisub.text_extents(style, "Hello")
+	local l = subs[sel[1]]
+	l.text = string.format("%d %d %s %s", w > 0 and 1 or 0, h, tostring(aegisub.video_size()), tostring(aegisub.file_name()))
+	subs[sel[1]] = l
+end)
+)LUA");
+		AutomationMessages().clear();
+		Autoload(dir.filePath("autoload"));
+		QVERIFY2(AutomationMessages().isEmpty(), qPrintable(AutomationMessages().join('\n')));
+
+		MainWindow w;
+		QVERIFY(w.OpenFile(WriteAss(dir)));
+		auto &doc = w.document();
+
+		// the macros are in the Automation menu, sorted, a '/' making a submenu (Aegisub's AutomationMenu)
+		QMenu *menu = w.automationMenu();
+		QCOMPARE(MacroEntries(menu), (QStringList{"Add line", "Fail", "Measure", "Say", "Tools", "Upper"}));
+		QMenu *tools = MacroEntry(menu, "Tools")->menu();
+		QVERIFY(tools);
+		QAction *needs_two = MacroEntry(tools, "Needs two");
+		QVERIFY(needs_two);
+
+		// the validation function decides whether it may run, and what its help says
+		doc.SetSelection({0}, 0);
+		w.ValidateAutomationMenu(tools);
+		QVERIFY(!needs_two->isEnabled());
+		QCOMPARE(needs_two->statusTip(), QString("Select two lines"));
+		QVERIFY(!w.RunMacro("automation/lua/test/Tools/Needs two"));
+		doc.SetSelection({0, 1}, 0);
+		w.ValidateAutomationMenu(tools);
+		QVERIFY(needs_two->isEnabled());
+
+		// a macro changes the selected lines in one undo step named as the script named it
+		MacroEntry(menu, "Upper")->trigger();
+		QCOMPARE(LineText(doc, 0), QString("HELLO"));
+		QCOMPARE(LineText(doc, 1), QString("WORLD"));
+		QCOMPARE(QString::fromStdString(doc.UndoDescription()), QString("Upper"));
+		doc.Undo();
+		QCOMPARE(LineText(doc, 0), QString("Hello"));
+
+		// what a macro returns is the new selection; with no undo point its name is the undo step's
+		doc.SetSelection({0}, 0);
+		QVERIFY(w.RunMacro("automation/lua/test/Add line"));
+		QCOMPARE(doc.LineCount(), 3);
+		QCOMPARE(LineText(doc, 2), QString("Added"));
+		QCOMPARE(doc.Selection(), std::vector<int>{2});
+		QCOMPARE(doc.ActiveRow(), 2);
+		QCOMPARE(QString::fromStdString(doc.UndoDescription()), QString("Add line"));
+
+		// an error is shown in the progress window, and nothing is changed
+		QString log;
+		CloseProgressWhenDone(&log);
+		const std::string before = doc.ScriptText();
+		QVERIFY(w.RunMacro("automation/lua/test/Fail"));
+		QVERIFY2(log.contains("Lua reported a runtime error") && log.contains("broken on purpose"), qPrintable(log));
+		QCOMPARE(doc.ScriptText(), before);
+
+		// what a macro writes out stays to be read, up to Aegisub's trace level (3)
+		log.clear();
+		QVERIFY(w.RunMacro("automation/lua/test/Say"));
+		QCOMPARE(log, QString("hello 5"));
+
+		// text_extents measures with the style; there is no video, as in Aegisub with none open
+		doc.SetSelection({0}, 0);
+		QVERIFY(w.RunMacro("automation/lua/test/Measure"));
+		const QStringList measured = LineText(doc, 0).split(' ');
+		QCOMPARE(measured.size(), 4);
+		QCOMPARE(measured[0], QString("1"));
+		QVERIFY2(std::abs(measured[1].toInt() - 40) <= 2, qPrintable(LineText(doc, 0)));
+		QCOMPARE(measured[2], QString("nil"));
+		QCOMPARE(measured[3], QString("in.ass"));
+		suble_qt::automation::SetProgressWindowObserver(nullptr);
+
+		// the Automation Manager lists the script as a global one and tells what it provides
+		auto *manager = static_cast<AutomationDialog *>(w.AutomationManager());
+		QCOMPARE(manager->list()->topLevelItemCount(), 1);
+		QTreeWidgetItem *item = manager->list()->topLevelItem(0);
+		QCOMPARE(item->text(0), QString("G"));
+		QCOMPARE(item->text(1), QString("Test macros"));
+		QCOMPARE(item->text(2), QString("test.lua"));
+		item->setSelected(true);
+		QVERIFY(!manager->removeButton()->isEnabled());   // only the file's own scripts can be removed
+		QVERIFY(manager->reloadButton()->isEnabled());
+		QVERIFY2(manager->InfoText().contains("Macro: Upper (automation/lua/test/Upper)"), qPrintable(manager->InfoText()));
+		QVERIFY(manager->InfoText().contains("Correctly loaded"));
+
+		// with nothing in the autoload folders the menu says so
+		Autoload(QString());
+		QCOMPARE(MacroEntries(menu), QStringList{T("No Automation macros loaded")});
+		QCOMPARE(manager->list()->topLevelItemCount(), 0);
+	}
+
+	void automationReportsScriptsThatFailToLoad() {
+		using namespace suble_qt;
+		QTemporaryDir dir;
+		QDir(dir.path()).mkpath("autoload");
+		WriteText(dir.filePath("autoload/broken.lua"), "this is not lua");
+		WriteText(dir.filePath("autoload/notes.txt"), "not a script, and not looked at");
+		AutomationMessages().clear();
+		Autoload(dir.filePath("autoload"));
+		// Aegisub's messages: the script's own error, then the note about the autoload folder
+		QCOMPARE(AutomationMessages().size(), 2);
+		QVERIFY(AutomationMessages()[0].startsWith("E Failed to load Automation script"));
+		QVERIFY(AutomationMessages()[1].startsWith("W A script in the Automation autoload directory failed to load."));
+		auto const &scripts = automation::GlobalScripts().GetScripts();
+		QCOMPARE(scripts.size(), size_t(1));
+		QVERIFY(!scripts.front()->GetLoadedState());
+		Autoload(QString());
+	}
+
+	void automationLoadsTheFilesOwnScriptsWhenTrusted() {
+		using namespace suble_qt;
+		QTemporaryDir dir;
+		WriteText(dir.filePath("local.lua"), R"LUA(
+script_name = "Local"
+aegisub.register_macro("Mark", "", function(subs, sel)
+	local l = subs[sel[1]]; l.text = "marked"; subs[sel[1]] = l
+end)
+)LUA");
+		QString path = WriteAss(dir);
+		{
+			QFile f(path);
+			QVERIFY(f.open(QIODevice::Append));
+			f.write("\n[Aegisub Project Garbage]\nAutomation Scripts: ~local.lua\n");
+		}
+
+		// a file's scripts load only when the person trusts them, as Aegisub asks
+		MainWindow refused;
+		QString asked;
+		refused.LocalScripts().ask_trust = [&](QString const &list) { asked = list; return false; };
+		QVERIFY(refused.OpenFile(path));
+		QVERIFY2(asked.contains("~local.lua"), qPrintable(asked));
+		QVERIFY(refused.LocalScripts().GetScripts().empty());
+
+		MainWindow w;
+		w.LocalScripts().ask_trust = [](QString const &) { return true; };
+		QVERIFY(w.OpenFile(path));
+		QCOMPARE(w.LocalScripts().GetScripts().size(), size_t(1));
+		QCOMPARE(MacroEntries(w.automationMenu()), QStringList{"Mark"});
+		QVERIFY(w.RunMacro("automation/lua/local/Mark"));
+		QCOMPARE(LineText(w.document(), 0), QString("marked"));
+
+		// in the manager it is the file's own (L) and can be removed, which takes it off the file's list
+		auto *manager = static_cast<AutomationDialog *>(w.AutomationManager());
+		QCOMPARE(manager->list()->topLevelItem(0)->text(0), QString("L"));
+		manager->list()->topLevelItem(0)->setSelected(true);
+		QVERIFY(manager->removeButton()->isEnabled());
+		manager->removeButton()->click();
+		QVERIFY(w.LocalScripts().GetScripts().empty());
+		QCOMPARE(QString::fromStdString(w.document().Ass().Properties.automation_scripts), QString());
+
+		// a script added to the file is written as Aegisub writes it, beside the file with "~"
+		w.LocalScripts().Add(automation::CreateFromFile(dir.filePath("local.lua").toStdString(), true));
+		QCOMPARE(QString::fromStdString(w.document().Ass().Properties.automation_scripts), QString("~local.lua"));
+
+		// a new file has none
+		w.document().Undo();   // the mark: nothing to save, so nothing is asked
+		w.NewDocument();
+		QVERIFY(w.LocalScripts().GetScripts().empty());
+		QCOMPARE(MacroEntries(w.automationMenu()), QStringList{T("No Automation macros loaded")});
+	}
+
+	void automationShipsAegisubsScriptsThatSuitPages() {
+		using namespace suble_qt;
+		QTemporaryDir dir;
+		QDir(dir.path()).mkpath("autoload");
+		for (const char *name : {"cleantags-autoload.lua", "macro-1-edgeblur.lua", "macro-2-mkfullwitdh.lua", "strip-tags.lua"})
+			QVERIFY(QFile::copy(QStringLiteral(SUBLE_SOURCE_ROOT "/automation/autoload/") + name, dir.filePath("autoload/") + name));
+		AutomationMessages().clear();
+		Autoload(dir.filePath("autoload"));
+		QVERIFY2(AutomationMessages().isEmpty(), qPrintable(AutomationMessages().join('\n')));
+		for (auto const &script : automation::GlobalScripts().GetScripts())
+			QVERIFY2(script->GetLoadedState(), qPrintable(QString::fromStdString(script->GetDescription())));
+
+		MainWindow w;
+		QVERIFY(w.OpenFile(WriteAssWithTags(dir, "{\\b1}{\\b1}Hi")));
+		auto &doc = w.document();
+		QCOMPARE(MacroEntries(w.automationMenu()),
+		         (QStringList{"Add edgeblur", "Clean Tags", "Make fullwidth", "Strip tags"}));
+		doc.SetSelection({0}, 0);
+		QVERIFY(w.RunMacro("automation/lua/cleantags-autoload/Clean Tags"));
+		QCOMPARE(LineText(doc, 0), QString("{\\b1\\b1}Hi"));   // Aegisub's cleantags joins the blocks
+		QVERIFY(w.RunMacro("automation/lua/macro-1-edgeblur/Add edgeblur"));
+		QCOMPARE(LineText(doc, 0), QString("{\\be1}{\\b1\\b1}Hi"));
+		QVERIFY(w.RunMacro("automation/lua/strip-tags/Strip tags"));
+		QCOMPARE(LineText(doc, 0), QString("Hi"));
+		QString log;
+		CloseProgressWhenDone(&log);
+		QVERIFY(w.RunMacro("automation/lua/macro-2-mkfullwitdh/Make fullwidth"));
+		automation::SetProgressWindowObserver(nullptr);
+		QCOMPARE(LineText(doc, 0), QString::fromUtf8("Ｈｉ"));
+		QVERIFY(log.contains("Processing line"));
+		Autoload(QString());
+	}
+
+	/// Run a macro that shows a dialog, doing `act` to the dialog when it opens; returns the text the
+	/// macro writes to the first line: what the dialog gave it
+	static QString RunDialogMacro(suble_qt::MainWindow &w, std::string const &macro, std::function<void(QDialog *)> act) {
+		suble_qt::automation::SetScriptDialogObserver([act](QDialog *dialog) {
+			QTimer::singleShot(0, dialog, [dialog, act] {
+				act(dialog);
+				if (dialog->isVisible()) dialog->reject();   // a check failed on the way: don't wait for a click
+			});
+		});
+		w.document().SetSelection({0}, 0);
+		w.RunMacro(macro);
+		suble_qt::automation::SetScriptDialogObserver(nullptr);
+		return LineText(w.document(), 0);
+	}
+
+	static QPushButton *DialogButton(QDialog *dialog, QString const &text) {
+		for (QPushButton *button : dialog->findChildren<QPushButton *>())
+			if (button->text() == text) return button;
+		return nullptr;
+	}
+
+	void automationScriptDialogsGiveBackWhatWasEntered() {
+		using namespace suble_qt;
+		QTemporaryDir dir;
+		QDir(dir.path()).mkpath("autoload");
+		// moc cannot read a raw string with the word "class" in it, so the script is a file of its own
+		QVERIFY(QFile::copy(QStringLiteral(SUBLE_SOURCE_ROOT "/tests/suble/automation/dialogs.lua"), dir.filePath("autoload/dialogs.lua")));
+		Autoload(dir.filePath("autoload"));
+		QVERIFY2(AutomationMessages().isEmpty(), qPrintable(AutomationMessages().join('\n')));
+		MainWindow w;
+		QVERIFY(w.OpenFile(WriteAss(dir)));
+		const QString initial = "|start|5|1.5|false|one|#FF0000|#11223344|a/b";
+
+		// with no buttons given, Aegisub's OK and Cancel; OK gives its (empty) label and what was entered
+		QString title;
+		QString got = RunDialogMacro(w, "automation/lua/dialogs/Plain", [&](QDialog *d) {
+			title = d->windowTitle();
+			auto edits = d->findChildren<QLineEdit *>();
+			// the edit, then the spin box's and the float edit's own line edits come in creation order
+			QLineEdit *edit = nullptr, *floatedit = nullptr;
+			for (QLineEdit *e : edits) {
+				if (e->text() == "start") edit = e;
+				if (e->text() == "1.5") floatedit = e;
+			}
+			QVERIFY(edit && floatedit);
+			QCOMPARE(edit->toolTip(), QString("an edit"));
+			edit->setText("changed");
+			// the float edit takes only numbers, as Aegisub's DoubleValidator
+			int pos = 0;
+			QString bad = "x";
+			QCOMPARE(floatedit->validator()->validate(bad, pos), QValidator::Invalid);
+			floatedit->setText("2.25");
+			auto spin = d->findChild<QSpinBox *>();
+			QCOMPARE(spin->minimum(), 0);
+			QCOMPARE(spin->maximum(), 10);
+			spin->setValue(7);
+			d->findChild<QCheckBox *>()->setChecked(true);
+			d->findChild<QComboBox *>()->setCurrentIndex(1);
+			// ColorButton has no Q_OBJECT, so findChildren would take every push button for one
+			QList<ColorButton *> colors;
+			for (QPushButton *button : d->findChildren<QPushButton *>())
+				if (auto *color = dynamic_cast<ColorButton *>(button)) colors << color;
+			QCOMPARE(colors.size(), 2);
+			colors[0]->setColor(agi::Color("#00FF00"));
+			d->findChild<QPlainTextEdit *>()->setPlainText("new");
+			// a label three rows tall is at least three of wxGridBagSizer's empty rows (20 each)
+			QVERIFY(d->findChild<QLabel *>()->minimumHeight() >= 60);
+			d->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok)->click();
+		});
+		QCOMPARE(title, QString("Plain"));   // the run's title, as Aegisub's ProgressSink::ShowDialog
+		QCOMPARE(got, QString("|changed|7|2.25|true|two|#00FF00|#11223344|new"));
+
+		// Cancel gives false; like every button it takes in what was entered, as Aegisub's do
+		got = RunDialogMacro(w, "automation/lua/dialogs/Plain", [](QDialog *d) {
+			d->findChild<QSpinBox *>()->setValue(9);
+			d->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Cancel)->click();
+		});
+		QCOMPARE(got, QString("false|start|9|1.5|false|one|#FF0000|#11223344|a/b"));
+		// so does Escape, which presses Cancel
+		got = RunDialogMacro(w, "automation/lua/dialogs/Plain", [](QDialog *d) { d->reject(); });
+		QCOMPARE(got, "false" + initial);
+
+		// the script's own buttons, in its order: the one pressed is given back by its label
+		got = RunDialogMacro(w, "automation/lua/dialogs/Own buttons", [](QDialog *d) {
+			QVERIFY(!d->findChild<QDialogButtonBox *>());
+			DialogButton(d, "Apply")->click();
+		});
+		QCOMPARE(got, "Apply" + initial);
+		// with no Cancel among them, Escape just closes it: false
+		got = RunDialogMacro(w, "automation/lua/dialogs/Own buttons", [](QDialog *d) { d->reject(); });
+		QCOMPARE(got, "false" + initial);
+
+		// button_ids: the "ok" one is the default and the "cancel" one gives false, also on Escape
+		got = RunDialogMacro(w, "automation/lua/dialogs/Ids", [](QDialog *d) {
+			QVERIFY(DialogButton(d, "Go")->isDefault());
+			d->reject();
+		});
+		QCOMPARE(got, "false" + initial);
+		got = RunDialogMacro(w, "automation/lua/dialogs/Ids", [](QDialog *d) { DialogButton(d, "Go")->click(); });
+		QCOMPARE(got, "Go" + initial);
+		Autoload(QString());
+	}
+
+	static QListWidgetItem *FilterItem(suble_qt::ExportDialog &d, QString const &name) {
+		for (int i = 0; i < d.filterList()->count(); ++i)
+			if (d.filterList()->item(i)->text() == name) return d.filterList()->item(i);
+		return nullptr;
+	}
+
+	void automationExportFiltersRunOnTheExport() {
+		using namespace suble_qt;
+		QTemporaryDir dir;
+		QDir(dir.path()).mkpath("autoload");
+		QVERIFY(QFile::copy(QStringLiteral(SUBLE_SOURCE_ROOT "/tests/suble/automation/filters.lua"), dir.filePath("autoload/filters.lua")));
+		QVERIFY(QFile::copy(QStringLiteral(SUBLE_SOURCE_ROOT "/automation/autoload/cleantags-autoload.lua"), dir.filePath("autoload/cleantags-autoload.lua")));
+		AutomationMessages().clear();
+		Autoload(dir.filePath("autoload"));
+		QVERIFY2(AutomationMessages().isEmpty(), qPrintable(AutomationMessages().join('\n')));
+
+		MainWindow w;
+		QVERIFY(w.OpenFile(WriteAssWithTags(dir, "{\\b1}{\\i1}Hi")));
+		const std::string before = w.document().ScriptText();
+
+		// the scripts' filters beside Fix Styles, by priority, a second "Prefix" made "Prefix (1)"
+		auto d = w.MakeExportDialog();
+		QStringList names;
+		for (int i = 0; i < d->filterList()->count(); ++i) names << d->filterList()->item(i)->text();
+		QCOMPARE(names, (QStringList{"Prefix", "Prefix (1)", "Clean Tags", "Fail", "Fix Styles"}));
+		d->filterList()->setCurrentRow(0);
+		QCOMPARE(d->descriptionBox()->toPlainText(), QString("Puts a word before each line"));
+
+		// a filter with a config function has its settings beside the list, shown while it is checked
+		QGroupBox *settings = d->settingsBox("Prefix");
+		QVERIFY(settings);
+		QVERIFY(!d->settingsBox("Clean Tags"));
+		d->show();
+		QVERIFY(!settings->isVisible());
+		FilterItem(*d, "Prefix")->setCheckState(Qt::Checked);
+		QVERIFY(settings->isVisible());
+		settings->findChild<QLineEdit *>()->setText("Yo ");
+		FilterItem(*d, "Clean Tags")->setCheckState(Qt::Checked);
+		FilterItem(*d, "Fix Styles")->setCheckState(Qt::Unchecked);
+
+		// the export runs them in the list's order on a copy: the file changes, the document does not
+		const QString out = dir.filePath("out.ass");
+		QString err;
+		QVERIFY2(w.ExportWith(*d, out, &err), qPrintable(err));
+		QFile f(out);
+		QVERIFY(f.open(QIODevice::ReadOnly));
+		const QString written = QString::fromUtf8(f.readAll());
+		QVERIFY2(written.contains(",Yo {\\b1\\i1}Hi"), qPrintable(written));
+		QCOMPARE(w.document().ScriptText(), before);
+		d.reset();
+
+		// the settings are kept with the file for the next export, as Aegisub keeps them
+		d = w.MakeExportDialog();
+		QCOMPARE(d->settingsBox("Prefix")->findChild<QLineEdit *>()->text(), QString("Yo "));
+		d.reset();
+
+		// a filter that fails says so in the progress window, and nothing is written
+		QString log;
+		CloseProgressWhenDone(&log);
+		d = w.MakeExportDialog();
+		FilterItem(*d, "Fail")->setCheckState(Qt::Checked);
+		const QString failed = dir.filePath("failed.ass");
+		QVERIFY(w.ExportWith(*d, failed, &err));
+		automation::SetProgressWindowObserver(nullptr);
+		QVERIFY2(log.contains("filter broke"), qPrintable(log));
+		QVERIFY(!QFile::exists(failed));
+		d.reset();
+
+		// the manager lists them with the script, and they go when the script does
+		QVERIFY2(static_cast<AutomationDialog *>(w.AutomationManager())->InfoText().contains("Total scripts loaded: 2"),
+		         qPrintable(static_cast<AutomationDialog *>(w.AutomationManager())->InfoText()));
+		Autoload(QString());
+		QVERIFY(automation::ExportFilterChain().empty());
+		d = w.MakeExportDialog();
+		QCOMPARE(d->filterList()->count(), 1);
+	}
+
+	void automationOptionsPage() {
+		using namespace suble_qt;
+		// Aegisub's defaults
+		OptionsDialog d(3, false);
+		QCOMPARE(d.AutomationBasePath(), QString("?data/automation/"));
+		QCOMPARE(d.AutomationIncludePath(), QString("?user/automation/include/|?data/automation/include/"));
+		QCOMPARE(d.AutomationAutoloadPath(), QString("?user/automation/autoload/|?data/automation/autoload/"));
+		QCOMPARE(d.TraceLevel(), 3);
+		QCOMPARE(d.traceLevelBox()->count(), 6);
+		QCOMPARE(d.traceLevelBox()->itemText(0), T("0: Fatal"));
+		QCOMPARE(d.AutoreloadMode(), 1);
+		// the trace level is what aegisub.debug.out writes up to
+		QSettings().setValue("automation/trace_level", 5);
+		QCOMPARE(automation::TraceLevel(), 5);
+		QSettings().remove("automation/trace_level");
+		QCOMPARE(automation::TraceLevel(), 3);
+	}
+
+	void optionsOpenFolderButtons() {
+		// Beside each Browse... button, and for each folder an automation path names, Open Folder opens
+		// the folder in the file manager, making it first if need be (asked for by the owner; not in Aegisub)
+		using namespace suble_qt;
+		QTemporaryDir dir;
+		QDesktopServices::setUrlHandler("file", this, "openedUrl");
+		opened_urls_.clear();
+		OptionsDialog d(3, false);
+		for (const char *name : {"dictionaryPathOpen", "autosavePathOpen", "backupPathOpen", "automationBaseOpen1",
+		                         "automationIncludeOpen1", "automationIncludeOpen2", "automationAutoloadOpen1", "automationAutoloadOpen2"}) {
+			auto *button = d.findChild<QPushButton *>(name);
+			QVERIFY2(button, name);
+			QCOMPARE(button->text(), T("Open Folder"));
+		}
+		QVERIFY(!d.findChild<QPushButton *>("automationBaseOpen2"));
+		// the user's include folder is the first button, the program's the second
+		QCOMPARE(d.findChild<QPushButton *>("automationIncludeOpen1")->toolTip(),
+		         QDir::toNativeSeparators(QDir::cleanPath(paths::DecodeString("?user/automation/include/"))));
+		QCOMPARE(d.findChild<QPushButton *>("automationIncludeOpen2")->toolTip(),
+		         QDir::toNativeSeparators(QDir::cleanPath(paths::DecodeString("?data/automation/include/"))));
+
+		// the buttons follow the text: one folder, one button; three, three
+		auto *include = d.findChild<QLineEdit *>("automationInclude");
+		const QString a = dir.filePath("a"), b = dir.filePath("b/c"), c = dir.filePath("d");
+		include->setText(a);
+		QVERIFY(d.findChild<QPushButton *>("automationIncludeOpen1"));
+		QVERIFY(!d.findChild<QPushButton *>("automationIncludeOpen2"));
+		include->setText(a + "|" + b + "|" + c);
+		QVERIFY(d.findChild<QPushButton *>("automationIncludeOpen3"));
+		d.findChild<QPushButton *>("automationIncludeOpen2")->click();
+		QCOMPARE(opened_urls_.size(), 1);
+		QCOMPARE(opened_urls_.front(), QUrl::fromLocalFile(b));
+		QVERIFY(QDir(b).exists());   // made, as Suble would make it when it first writes there
+
+		// Browse's neighbour opens what the box says now, not what was saved
+		auto *backup = d.findChild<QLineEdit *>("backupPath");
+		backup->setText(a);
+		d.findChild<QPushButton *>("backupPathOpen")->click();
+		QCOMPARE(opened_urls_.size(), 2);
+		QCOMPARE(opened_urls_.back(), QUrl::fromLocalFile(a));
+		// and is greyed with the path when its Enable box is off, as Browse is
+		d.findChild<QCheckBox *>("backupEnable")->setChecked(false);
+		QVERIFY(!d.findChild<QPushButton *>("backupPathOpen")->isEnabled());
+		QDesktopServices::unsetUrlHandler("file");
+	}
+
+	void automationGreyedOutMacrosSayWhy() {
+		// ASSWipe-like: no video, so the macro is greyed out, and the reason its validation gives shows
+		// in the status bar as the mouse passes over it, as Aegisub's Windows menus show it
+		using namespace suble_qt;
+		QTemporaryDir dir;
+		QDir(dir.path()).mkpath("autoload");
+		QVERIFY(QFile::copy(QStringLiteral(SUBLE_SOURCE_ROOT "/tests/suble/automation/needs_video.lua"), dir.filePath("autoload/needs_video.lua")));
+		AutomationMessages().clear();
+		Autoload(dir.filePath("autoload"));
+		MainWindow w;
+		w.resize(1200, 800);
+		w.show();
+		QMenu *menu = nullptr;
+		QAction *item = nullptr;
+		for (QMenu *m : w.findChildren<QMenu *>())
+			for (QAction *a : m->actions())
+				if (a->text() == "Needs video") { menu = m; item = a; }
+		QVERIFY(menu && item);
+		menu->popup(QPoint(10, 10));
+		QTest::qWait(50);
+		QVERIFY(!item->isEnabled());
+		const QPoint over = menu->actionGeometry(item).center();
+		QMouseEvent move(QEvent::MouseMove, QPointF(over), menu->mapToGlobal(QPointF(over)), Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+		QApplication::sendEvent(menu, &move);
+		QCOMPARE(w.statusBar()->currentMessage(), QString("A video must be loaded to run Needs video."));
+		menu->hide();
+		Autoload(QString());
+	}
+
+	void automationMacroClipsShowInTheVectorClipTool() {
+		// Shapery's Shape to clip gives a drawing a \clip of its own shape: the vector clip shows it at
+		// once, and an undo takes it away again (Aegisub's VisualToolBase::OnCommit re-reads the line)
+		using namespace suble_qt;
+		QTemporaryDir dir;
+		QDir(dir.path()).mkpath("autoload");
+		QVERIFY(QFile::copy(QStringLiteral(SUBLE_SOURCE_ROOT "/tests/suble/automation/shape_to_clip.lua"), dir.filePath("autoload/shape_to_clip.lua")));
+		AutomationMessages().clear();
+		Autoload(dir.filePath("autoload"));
+		MainWindow w;
+		w.resize(1200, 900);
+		QVERIFY(w.OpenFile(WriteAssNoBubbles(dir)));
+		QVERIFY(w.OpenImages(WriteImages(dir, 1, 400, 600)));
+		w.AddBubble(*suble::FindShape("rounded"));
+		const int bubble = w.document().ActiveRow();
+		w.document().SetSelection({bubble}, bubble);
+		w.actionByName("visual/vector_clip")->setChecked(true);
+		QCOMPARE(w.visualTools().spline().size(), size_t(0));
+		QVERIFY(w.screen()->CurrentToolMarks().empty());
+
+		QVERIFY(w.RunMacro("automation/lua/shape_to_clip/Shape to clip"));
+		QVERIFY(QString::fromStdString(w.document().Line(bubble)->Text.get()).contains("\\clip(m "));
+		QCOMPARE(w.visualTools().spline().size(), size_t(9));   // the rounded rectangle: a move, 4 lines, 4 curves
+		QVERIFY(!w.screen()->CurrentToolMarks().empty());
+
+		w.actionByName("edit/undo")->trigger();
+		QVERIFY(!QString::fromStdString(w.document().Line(bubble)->Text.get()).contains("\\clip"));
+		QCOMPARE(w.visualTools().spline().size(), size_t(0));
+		QVERIFY(w.screen()->CurrentToolMarks().empty());
+		w.actionByName("edit/redo")->trigger();
+		QCOMPARE(w.visualTools().spline().size(), size_t(9));
+		Autoload(QString());
+	}
+
+	void automationLeavesNothingBehindAfterARun() {
+		// The run's log and dialog functions, and the document, are taken away when a run ends: code that
+		// runs later, as DependencyControl's finalizers do when the script is closed, must not reach them
+		// (Suble crashed on Rescan Autoload Dir after DependencyControl had installed a script)
+		using namespace suble_qt;
+		QTemporaryDir dir;
+		QDir(dir.path()).mkpath("autoload");
+		QVERIFY(QFile::copy(QStringLiteral(SUBLE_SOURCE_ROOT "/tests/suble/automation/after_run.lua"), dir.filePath("autoload/after_run.lua")));
+		AutomationMessages().clear();
+		Autoload(dir.filePath("autoload"));
+		MainWindow w;
+		QVERIFY(w.OpenFile(WriteAss(dir)));
+		QString log;
+		CloseProgressWhenDone(&log);
+		QVERIFY(w.RunMacro("automation/lua/after_run/Leave a finalizer"));
+		automation::SetProgressWindowObserver(nullptr);
+		QCOMPARE(log, QString("logging during the run\n"));
+
+		// a validation function after the run sees the document asking, but no log or dialog
+		QAction *entry = MacroEntry(w.automationMenu(), "Leave a finalizer");
+		QVERIFY(entry);
+		w.ValidateAutomationMenu(w.automationMenu());
+		QCOMPARE(entry->statusTip(), QString("nil nil in.ass"));
+
+		// Rescan closes the script, and its finalizer runs with nothing of the run left
+		automation::GlobalScripts().Reload();
+		QFile f(dir.filePath("after_run.txt"));
+		QVERIFY(f.open(QIODevice::ReadOnly));
+		QCOMPARE(QString::fromUtf8(f.readAll()), QString("nil nil nil"));
+		QVERIFY2(AutomationMessages().isEmpty(), qPrintable(AutomationMessages().join('\n')));
+		Autoload(QString());
+	}
+
+	void automationKeepsTheLibrariesScriptsLoad() {
+		// LuaJIT unloads a script's ffi.load libraries with it; libcurl so unloaded left its cleanup in
+		// OpenSSL, and the next SSL cleanup crashed (Rescan Autoload Dir after DependencyControl had
+		// downloaded). Suble keeps them loaded, as Aegisub's own program happens to hold them.
+#if defined(_WIN32) || defined(__APPLE__)
+		QSKIP("checks libcurl.so.4 on Linux");
+#else
+		using namespace suble_qt;
+		if (void *before = dlopen("libcurl.so.4", RTLD_LAZY | RTLD_NOLOAD)) {
+			dlclose(before);
+			QSKIP("libcurl is loaded already");
+		}
+		if (void *probe = dlopen("libcurl.so.4", RTLD_LAZY)) dlclose(probe);   // only to see it exists
+		else QSKIP("no libcurl.so.4 here");
+		if (void *after_probe = dlopen("libcurl.so.4", RTLD_LAZY | RTLD_NOLOAD)) {
+			dlclose(after_probe);
+			QSKIP("libcurl cannot be unloaded here");
+		}
+		QTemporaryDir dir;
+		QDir(dir.path()).mkpath("autoload");
+		QVERIFY(QFile::copy(QStringLiteral(SUBLE_SOURCE_ROOT "/tests/suble/automation/ffi_load.lua"), dir.filePath("autoload/ffi_load.lua")));
+		AutomationMessages().clear();
+		Autoload(dir.filePath("autoload"));
+		QVERIFY2(AutomationMessages().isEmpty(), qPrintable(AutomationMessages().join('\n')));
+		{
+			MainWindow w;
+			QAction *entry = MacroEntry(w.automationMenu(), "Loaded");
+			QVERIFY(entry);
+			w.ValidateAutomationMenu(w.automationMenu());
+			// it loaded, and a library that is not there is still an error the script catches
+			QCOMPARE(entry->statusTip(), QString("true false true"));
+		}
+		Autoload(QString());   // every script closed, as Rescan Autoload Dir closes them
+		void *still = dlopen("libcurl.so.4", RTLD_LAZY | RTLD_NOLOAD);
+		QVERIFY2(still, "libcurl was unloaded with the script");
+		dlclose(still);
+#endif
 	}
 };

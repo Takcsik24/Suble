@@ -74,6 +74,23 @@ LIBRARIES = [
              'the MPL 1.1.',
          texts=[GH + '/hunspell/hunspell/v1.7.2/license.hunspell', GH + '/hunspell/hunspell/v1.7.2/license.myspell',
                 GH + '/hunspell/hunspell/v1.7.2/COPYING.MPL']),
+    # Automation, at the commit subprojects/luajit.wrap pins
+    dict(name='LuaJIT', version='2.1 (04dca79)',
+         licence='MIT License (LuaJIT carries code from Lua 5.1, under the MIT License too; the text below '
+                 'gives both)',
+         how='Linked into suble.exe, for Automation.',
+         texts=[GH + '/LuaJIT/LuaJIT/04dca7911ea255f37be799c18d74c305b921c1a6/COPYRIGHT']),
+    dict(name='LPeg', version='0.10', licence='MIT License',
+         copyright=['Copyright (C) 2007 Lua.org, PUC-Rio.'],
+         how='Linked into suble.exe, as part of Aegisub\'s Lua support (libaegisub/lua/modules/lpeg.c), which '
+             'scripts reach as the "re" module.',
+         texts=[SPDX + '/MIT.txt']),
+    # Windows only, as Aegisub ships it; packages/suble/win/get-dependencycontrol.ps1 fetches this release
+    dict(name='DependencyControl', version='0.9.1', licence='MIT License',
+         how='Windows only, as Aegisub ships it: in the portable copy, and in the installer as the '
+             '"Automation Scripts > Modules > DependencyControl" component of the Full installation. It '
+             'brings dkjson, whose MIT notice is in its own file.',
+         texts=[GH + '/TypesettingTools/DependencyControl/v0.9.1/LICENSE']),
 ]
 
 # Qt's own third-party code, by the folder of its qt_attribution.json in qtbase. Qt says to acknowledge

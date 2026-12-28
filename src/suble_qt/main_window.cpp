@@ -12,6 +12,8 @@
 #include "autosave_dialog.h"
 #include "export_dialog.h"
 #include "fonts_collector_dialog.h"
+#include "automation.h"
+#include "automation_dialog.h"
 #include "log_window.h"
 #include "i18n.h"
 #include "options_dialog.h"
@@ -66,6 +68,7 @@
 #include <QLabel>
 #include <QListWidget>
 #include <QMenu>
+#include <QMouseEvent>
 #include <QMenuBar>
 #include <QPlainTextEdit>
 #include <QSlider>
@@ -189,8 +192,156 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
 	pane_zoom_ = window_scale_;
 	ShowZoom();
 	doc_.Subscribe([this](suble::DocumentChange const &c) { OnDocumentChanged(c); });
+	// Automation: the scripts every file shares and the ones this file names (Aegisub's
+	// config::global_scripts and c->local_scripts), and the menu that lists their macros
+	local_scripts_ = std::make_unique<automation::LocalScriptManager>(
+	    doc_, [this] { return path_.isEmpty() ? opened_from_ : path_; }, this);
+	local_scripts_->AddScriptChangeListener([this] { RegenerateAutomationMenu(); });
+	global_scripts_listener_ = automation::GlobalScripts().AddScriptChangeListener([this] { RegenerateAutomationMenu(); });
+	RegenerateAutomationMenu();
 	UpdateUi();
 	statusBar()->showMessage(T("Ready"));
+	// the reason a greyed-out menu entry gives, shown as the mouse passes over it (see eventFilter)
+	qApp->installEventFilter(this);
+}
+
+MainWindow::~MainWindow() {
+	automation::GlobalScripts().RemoveScriptChangeListener(global_scripts_listener_);
+	delete automation_manager_;
+}
+
+// ---- Automation ----
+
+std::unique_ptr<automation::DocumentHost> MainWindow::MakeAutomationHost() {
+	automation::DocumentHost::Hooks hooks;
+	hooks.filename = [this] { return path_.isEmpty() ? opened_from_ : path_; };
+	QPointer<MainWindow> self(this);
+	hooks.status = [self](QString const &text, int timeout) { if (self) self->statusBar()->showMessage(text, timeout); };
+	hooks.window = this;
+	return std::make_unique<automation::DocumentHost>(doc_, std::move(hooks));
+}
+
+automation::Macro *MainWindow::FindMacro(std::string const &name) const {
+	for (automation::Macro *macro : automation::GlobalScripts().GetMacros())
+		if (macro->Name() == name) return macro;
+	for (automation::Macro *macro : local_scripts_->GetMacros())
+		if (macro->Name() == name) return macro;
+	return nullptr;
+}
+
+bool MainWindow::RunMacro(std::string const &name) {
+	automation::Macro *macro = FindMacro(name);
+	if (!macro) return false;
+	auto host = MakeAutomationHost();
+	if (!macro->Validate(*host)) return false;
+	macro->Run(*host);
+	FollowSelection();
+	UpdateUi();
+	return true;
+}
+
+void MainWindow::ValidateAutomationMenu(QMenu *menu) {
+	std::unique_ptr<automation::DocumentHost> host;
+	for (QAction *action : menu->actions()) {
+		const QString name = action->data().toString();
+		if (name.isEmpty()) continue;
+		automation::Macro *macro = FindMacro(name.toStdString());
+		if (!macro) continue;
+		if (!host) host = MakeAutomationHost();
+		if (macro->HasValidation()) action->setEnabled(macro->Validate(*host));
+		if (macro->IsToggle()) action->setChecked(macro->IsActive(*host));
+		action->setStatusTip(macro->Help());
+	}
+}
+
+void MainWindow::RegenerateAutomationMenu() {
+	if (!automation_menu_) return;
+	// Remove everything but automation manager and the separator
+	const QList<QAction *> items = automation_menu_->actions();
+	for (int i = int(items.size()) - 1; i >= 2; --i) {
+		QAction *item = items[i];
+		automation_menu_->removeAction(item);
+		if (QMenu *sub = item->menu()) sub->deleteLater();
+		item->deleteLater();
+	}
+
+	auto macros = automation::GlobalScripts().GetMacros();
+	auto local = local_scripts_->GetMacros();
+	macros.insert(macros.end(), local.begin(), local.end());
+	if (macros.empty()) {
+		automation_menu_->addAction(T("No Automation macros loaded"))->setEnabled(false);
+		return;
+	}
+
+	// Aegisub's AutomationMenu::WorkItem: a '/' in a macro's name puts it in a submenu
+	struct WorkItem {
+		QString displayname;
+		automation::Macro *command = nullptr;
+		std::vector<WorkItem> subitems;
+
+		WorkItem *FindOrMakeSubitem(QString const &name) {
+			auto sub = std::find_if(subitems.begin(), subitems.end(), [&](WorkItem const &item) { return item.displayname == name; });
+			if (sub != subitems.end()) return &*sub;
+			subitems.push_back({name, nullptr, {}});
+			return &subitems.back();
+		}
+
+		void Sort(QCollator const &comp) {
+			if (command) return;
+			for (auto &sub : subitems)
+				sub.Sort(comp);
+			std::sort(subitems.begin(), subitems.end(), [&](WorkItem const &a, WorkItem const &b) {
+				return comp.compare(a.displayname, b.displayname) < 0;
+			});
+		}
+	};
+
+	WorkItem top;
+	for (automation::Macro *macro : macros) {
+		const QStringList sections = macro->Display().split('/');
+		WorkItem *parent = &top;
+		for (int i = 0; i < sections.size(); ++i) {
+			if (i == sections.size() - 1)
+				parent->subitems.push_back({sections[i], macro, {}});
+			else
+				parent = parent->FindOrMakeSubitem(sections[i]);
+		}
+	}
+	QCollator collator;
+	top.Sort(collator);
+
+	std::function<void(WorkItem const &, QMenu *)> generate = [&](WorkItem const &item, QMenu *parent) {
+		for (auto const &sub : item.subitems) {
+			if (sub.command) {
+				QAction *action = parent->addAction(sub.displayname);
+				const std::string name = sub.command->Name();
+				action->setData(QString::fromStdString(name));
+				action->setStatusTip(sub.command->Help());
+				action->setCheckable(sub.command->IsToggle());
+				connect(action, &QAction::triggered, this, [this, name] { RunMacro(name); });
+			}
+			else {
+				QMenu *submenu = parent->addMenu(sub.displayname);
+				connect(submenu, &QMenu::aboutToShow, this, [this, submenu] { ValidateAutomationMenu(submenu); });
+				generate(sub, submenu);
+			}
+		}
+	};
+	generate(top, automation_menu_);
+}
+
+QDialog *MainWindow::AutomationManager() {
+	if (automation_manager_) {
+		automation_manager_->show();
+		automation_manager_->raise();
+		automation_manager_->activateWindow();
+		return automation_manager_;
+	}
+	auto *dialog = new AutomationDialog(*local_scripts_, automation::GlobalScripts(), this);
+	dialog->setAttribute(Qt::WA_DeleteOnClose);
+	automation_manager_ = dialog;
+	dialog->show();
+	return dialog;
 }
 
 QPlainTextEdit *MainWindow::editBox() const { return edit_box_; }
@@ -338,6 +489,9 @@ void MainWindow::BuildMenus() {
 	auto *automation = AddMenu(T("A&utomation"));
 	AddAction(automation, "am/manager", T("&Automation Manager..."));
 	automation->addSeparator();
+	automation_menu_ = automation;
+	// Aegisub's CommandManager asks each entry's Validate and IsActive as the menu opens
+	connect(automation, &QMenu::aboutToShow, this, [this, automation] { ValidateAutomationMenu(automation); });
 
 	auto *view = AddMenu(T("Vie&w"));
 	AddAction(view, "app/language", T("&Language..."));
@@ -725,6 +879,7 @@ void MainWindow::BuildCentral() {
 	linked_move_box_->setToolTip(T("Moving a bubble moves its text line with it"));
 	auto *renumber_button = new QPushButton(T("Renumber"));
 	renumber_button->setObjectName("renumberButton");
+	renumber_button->setToolTip(T("Number the bubbles and their text lines 1, 2, 3... in the order they are in the file"));
 	renumber_button->setAutoDefault(false);
 	auto *fit_button = new QPushButton(T("Fit"));
 	fit_button->setObjectName("fitButton");
@@ -947,6 +1102,7 @@ void MainWindow::WireActions() {
 	on("screen/open", [this] { OpenImagesDialog(); });
 	on("screen/close", [this] { doc_.ClearPages(); });
 	on("app/options", [this] { OpenOptions(); });
+	on("am/manager", [this] { AutomationManager(); });
 	on("image/mode/link", [this] { ChangeImageModeFromMenu(true); });
 	on("image/mode/embed", [this] { ChangeImageModeFromMenu(false); });
 	{
@@ -1241,6 +1397,10 @@ void MainWindow::WireActions() {
 		screen_hovered_ = over;
 		ApplyVisualToolsVisibility();
 	};
+	screen_->on_mouse_over = [this](std::optional<std::pair<size_t, QPointF>> at) {
+		if (at) at->second *= ScriptUnits(at->first);
+		if (tools_.Hover(at)) RefreshToolMarks();
+	};
 	connect(zoom_box_, QOverload<int>::of(&QComboBox::activated), this, [this](int i) { ApplyScale((i + 1) * 0.125, true); });
 	connect(zoom_box_->lineEdit(), &QLineEdit::returnPressed, this, [this] {
 		QString text = zoom_box_->currentText();
@@ -1282,15 +1442,21 @@ void MainWindow::WireActions() {
 		// Ctrl snaps a rotation to 30 degrees and Shift holds one axis, as in Aegisub
 		const auto keys = QApplication::keyboardModifiers();
 		tools_.SetModifiers(keys & Qt::ControlModifier, keys & Qt::ShiftModifier, keys & Qt::AltModifier);
-		return tools_.Press(page, point * ScriptUnits(page), QPointF(view));
+		const bool taken = tools_.Press(page, point * ScriptUnits(page), QPointF(view));
+		// The vector clip's picking and its selection box change only what the tool draws, not the
+		// lines, so nothing else would redraw it (Aegisub renders after every mouse event).
+		if (tools_.CurrentTool() == VisualTools::Tool::VectorClip) RefreshToolMarks();
+		return taken;
 	};
 	screen_->on_drag = [this](QPointF point, QPoint view) {
 		const auto keys = QApplication::keyboardModifiers();
 		tools_.SetModifiers(keys & Qt::ControlModifier, keys & Qt::ShiftModifier, keys & Qt::AltModifier);
 		tools_.Move(point * ScriptUnits(screen_->CurrentPage()), QPointF(view));
+		if (tools_.CurrentTool() == VisualTools::Tool::VectorClip) RefreshToolMarks();
 	};
 	screen_->on_release = [this] {
 		tools_.Release();
+		if (tools_.CurrentTool() == VisualTools::Tool::VectorClip) RefreshToolMarks();
 		LoadEditBox();   // the box was left alone while the drag ran
 	};
 	for (auto *action : visual_group_->actions())
@@ -1369,6 +1535,7 @@ void MainWindow::OnDocumentChanged(suble::DocumentChange const &change) {
 	if (change.kind != Kind::Selection && change.kind != Kind::Saved) RefreshOverlay(change.rows);
 	// what the tools draw follows the lines and the selection both: which feature is a selected
 	// line's, whose \fscx and \fscy the scale guides show, where a rotation ring sits
+	if (change.kind != Kind::Selection && change.kind != Kind::Saved) tools_.OnFileChanged();
 	if (change.kind != Kind::Saved) RefreshToolMarks();
 	if (change.kind != Kind::LineText && change.kind != Kind::Saved) FollowSelection();
 	LoadEditBox();
@@ -2186,6 +2353,22 @@ void MainWindow::SyncSelectionFromDocument() {
 }
 
 bool MainWindow::eventFilter(QObject *watched, QEvent *event) {
+	// Aegisub's menus are Windows' own, which tell the window about an entry under the mouse even
+	// when it is greyed out, so its help shows in the status bar: a macro's validation says why it
+	// can't run there ("A video must be loaded to run ASSWipe."). Qt's Windows 11 style passes over
+	// greyed-out entries, so this window shows the help of one itself, for its own menus.
+	if (event->type() == QEvent::MouseMove) {
+		if (auto *menu = qobject_cast<QMenu *>(watched)) {
+			bool ours = false;
+			for (QWidget *up = menu->parentWidget(); up; up = up->parentWidget())
+				if (up == this) { ours = true; break; }
+			if (ours) {
+				QAction *under = menu->actionAt(static_cast<QMouseEvent *>(event)->position().toPoint());
+				if (under && !under->isEnabled()) statusBar()->showMessage(under->statusTip());
+				else if (!under) statusBar()->clearMessage();
+			}
+		}
+	}
 	// The bubble row keeps everything on one line while there is room, and lets the toggles and
 	// Renumber drop below when the screen is narrow, as the edit bar does with its own groups.
 	if (event->type() == QEvent::Resize && bubble_extras_ && watched->objectName() == "bubbleRow") {
@@ -2969,7 +3152,9 @@ void MainWindow::UpdateUi() {
 bool MainWindow::NewDocument() {
 	if (!ConfirmDiscard()) return false;
 	path_.clear();
+	opened_from_.clear();
 	doc_.NewEmpty();
+	local_scripts_->Reload();
 	RefreshPages();
 	UpdateUi();
 	return true;
@@ -3081,6 +3266,7 @@ bool MainWindow::OpenFile(QString const &path, QString *error, QString const &ch
 		return fail(QString::fromStdString(err));
 	// An imported ASS script has no project yet, so Save asks for a .suble name.
 	path_ = project ? path : QString();
+	opened_from_ = path;
 	RecentAdd("Subtitle", path);
 	if (project) BackupOnOpen(path);
 	DecideLoadLinked();
@@ -3089,6 +3275,7 @@ bool MainWindow::OpenFile(QString const &path, QString *error, QString const &ch
 	ApplyDefaultZoom();   // a newly opened project starts at the default zoom (or fitted if wider)
 	FollowSelection();
 	UpdateUi();
+	local_scripts_->Reload();   // Aegisub's LocalScriptManager listens for a file being opened
 	return true;
 }
 
@@ -3149,10 +3336,11 @@ void MainWindow::BackupOnOpen(QString const &path) {
 }
 
 bool MainWindow::ExportFile(QString const &path, suble::ExportFormat format, std::vector<std::string> const &filters,
-                            std::string const &encoding, QString *error) {
+                            std::string const &encoding, QString *error,
+                            std::function<void(std::string const &name, AssFile &subs)> const &run_filter) {
 	auto fail = [&](QString const &why) { if (error) *error = why; return false; };
 	std::string bytes, err;
-	if (!suble::ExportBytes(doc_, format, filters, encoding, bytes, err)) return fail(QString::fromStdString(err));
+	if (!suble::ExportBytes(doc_, format, filters, encoding, bytes, err, run_filter)) return fail(QString::fromStdString(err));
 	QSaveFile file(path);
 	if (!file.open(QIODevice::WriteOnly)) return fail(file.errorString());
 	file.write(bytes.data(), static_cast<qint64>(bytes.size()));
@@ -3160,12 +3348,58 @@ bool MainWindow::ExportFile(QString const &path, suble::ExportFormat format, std
 	return true;
 }
 
-void MainWindow::ExportDialogRun() {
-	if (!WarnAbout(WarningsDialog::Moment::Export)) return;
+std::unique_ptr<ExportDialog> MainWindow::MakeExportDialog() {
 	QSettings settings;
 	const auto saved = settings.value("export/format", 0).toInt() == 1 ? suble::ExportFormat::Txt : suble::ExportFormat::Ass;
 	auto const &props = doc_.Ass().Properties;
-	ExportDialog dialog(props.export_filters, props.export_encoding, saved, this);
+	// The scripts' filters beside Suble's own, each with the settings panel its config function makes
+	// (Aegisub's AssExporter::DrawSettings, when the dialog opens)
+	ExportDialog::ScriptFilters scripts;
+	for (automation::ExportFilter *filter : automation::ExportFilterChain())
+		scripts.filters.push_back({filter->GetName(), filter->GetDescription(), filter->GetPriority(), true});
+	std::shared_ptr<automation::DocumentHost> host = MakeAutomationHost();
+	scripts.settings = [host](std::string const &name, QWidget *parent) -> QWidget * {
+		for (automation::ExportFilter *filter : automation::ExportFilterChain())
+			if (filter->GetName() == name) return filter->GetConfigDialogWindow(parent, *host);
+		return nullptr;
+	};
+	return std::make_unique<ExportDialog>(props.export_filters, props.export_encoding, saved, this, scripts);
+}
+
+bool MainWindow::ExportWith(ExportDialog &dialog, QString const &path, QString *error) {
+	// TransferDataFromWindow: what was entered in the filters' settings
+	for (automation::ExportFilter *filter : automation::ExportFilterChain()) filter->TransferFromWindow();
+	auto host = MakeAutomationHost();
+	// AssExporter::Export: each filter keeps its settings with the file, then runs on the copy
+	auto run_filter = [&](std::string const &name, AssFile &subs) {
+		for (automation::ExportFilter *filter : automation::ExportFilterChain()) {
+			if (filter->GetName() != name) continue;
+			filter->LoadSettings(*host);
+			filter->ProcessSubs(&subs, this, *host);
+			return;
+		}
+		throw agi::InternalError("Filter not found: " + name);
+	};
+	try {
+		return ExportFile(path, dialog.Format(), dialog.SelectedFilters(), dialog.Encoding(), error, run_filter);
+	}
+	catch (agi::UserCancelException const &) {
+		return true;   // the progress window has said what went wrong; nothing is written
+	}
+	catch (agi::Exception const &err) {
+		if (error) *error = QString::fromStdString(err.GetMessage());
+	}
+	catch (std::exception const &err) {
+		if (error) *error = QString::fromUtf8(err.what());
+	}
+	return false;
+}
+
+void MainWindow::ExportDialogRun() {
+	if (!WarnAbout(WarningsDialog::Moment::Export)) return;
+	QSettings settings;
+	auto dialog_ptr = MakeExportDialog();
+	ExportDialog &dialog = *dialog_ptr;
 	const bool accepted = dialog.exec() == QDialog::Accepted;
 	// Like Aegisub the choices are kept in the script (Export Filters / Export Encoding) even when cancelled
 	// for the filters; the encoding only when exporting. They are stored without an undo step.
@@ -3182,7 +3416,7 @@ void MainWindow::ExportDialogRun() {
 	const char *ext = txt ? ".txt" : ".ass";
 	if (!path.endsWith(ext, Qt::CaseInsensitive)) path += ext;
 	QString err;
-	if (!ExportFile(path, dialog.Format(), dialog.SelectedFilters(), dialog.Encoding(), &err))
+	if (!ExportWith(dialog, path, &err))
 		QMessageBox::warning(this, T("Error exporting subtitles"), err);
 }
 
@@ -3861,6 +4095,11 @@ void MainWindow::OpenOptions() {
 		dialog.SetBackupOnOpen(settings.value("autosave/backup", OptionsDialog::kDefaultBackupOn).toBool());
 		dialog.SetBackupPath(settings.value("path/backup",
 		                                    QString::fromLatin1(OptionsDialog::kDefaultBackupPath)).toString());
+		dialog.SetAutomationBasePath(automation::BasePath());
+		dialog.SetAutomationIncludePath(automation::IncludePath());
+		dialog.SetAutomationAutoloadPath(automation::AutoloadPath());
+		dialog.SetTraceLevel(automation::TraceLevel());
+		dialog.SetAutoreloadMode(automation::AutoreloadMode());
 	}
 	if (dialog.exec() == QDialog::Accepted) {
 		{
@@ -3892,6 +4131,14 @@ void MainWindow::OpenOptions() {
 			settings.setValue("autosave/every_change", dialog.AutosaveEveryChange());
 			settings.setValue("autosave/backup", dialog.BackupOnOpen());
 			settings.setValue("path/backup", dialog.BackupPath());
+			// Automation: the paths take effect as Aegisub's do, the autoload folders at the next start
+			// (Rescan Autoload Dir keeps the ones it started with), the include folders as each script
+			// loads, the trace level at the next run
+			settings.setValue("path/automation/base", dialog.AutomationBasePath());
+			settings.setValue("path/automation/include", dialog.AutomationIncludePath());
+			settings.setValue("path/automation/autoload", dialog.AutomationAutoloadPath());
+			settings.setValue("automation/trace_level", dialog.TraceLevel());
+			settings.setValue("automation/autoreload_mode", dialog.AutoreloadMode());
 		}
 		SetShowPagesInSlider(dialog.ShowPagesInSlider());
 		SetVisualToolsAutohide(dialog.VisualToolsAutohide());

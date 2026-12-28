@@ -6,7 +6,7 @@
 #   meson compile -C build suble-win-portable
 #
 # or directly: create-portable.ps1 <build folder> <source folder> [x64|arm64] [-StartCheck] [-NoZip]
-#                                  [-PortableDir <folder>]
+#                                  [-PortableDir <folder>] [-NoDependencyControl]
 param (
     [Parameter(Position = 0, Mandatory = $true)]
     [ValidateNotNullOrEmpty()]
@@ -24,7 +24,10 @@ param (
     [switch]$NoZip,
     # Where to stage the folder; the build folder's suble-portable unless given. tools/build-windows.ps1
     # keeps its suble-win beside the source.
-    [string]$PortableDir
+    [string]$PortableDir,
+    # Leave DependencyControl out: the installer stages the program with it, and installs
+    # DependencyControl into the user's folder as a component of its own instead, as Aegisub's does.
+    [switch]$NoDependencyControl
 )
 
 $ErrorActionPreference = 'Stop'
@@ -41,7 +44,7 @@ function Copy-ToDirectory {
 
 # Keep in sync with the number of Write-Step calls below.
 $script:stepNum = 0
-$script:stepTotal = 9
+$script:stepTotal = 11
 
 # Report progress both via an interactive bar and a textual trail for CI logs.
 function Write-Step {
@@ -91,6 +94,25 @@ Copy-ToDirectory (Join-Path $SourceRoot 'dictionaries\*') (Join-Path $PortableOu
 
 Write-Step 'Copying themes'
 Copy-ToDirectory (Join-Path $SourceRoot 'themes\*') (Join-Path $PortableOutputDir 'themes') -Recurse
+
+Write-Step 'Copying automation'
+# Aegisub's Lua include files, which scripts include, and the autoload scripts that suit pages (Aegisub's
+# fragment_automation.iss puts them in automation\include and automation\autoload)
+$automationInclude = Join-Path $PortableOutputDir 'automation\include'
+Copy-ToDirectory (Join-Path $SourceRoot 'automation\include\*') $automationInclude -Recurse
+Get-ChildItem -Path $automationInclude -Recurse -Filter 'meson.build' | Remove-Item -Force
+foreach ($script in 'cleantags-autoload.lua', 'macro-1-edgeblur.lua', 'macro-2-mkfullwitdh.lua', 'strip-tags.lua') {
+    Copy-ToDirectory (Join-Path $SourceRoot "automation\autoload\$script") (Join-Path $PortableOutputDir 'automation\autoload')
+}
+
+Write-Step 'Copying DependencyControl'
+# Aegisub's portable copy carries it in its automation folder, which is the user's there too
+if (!$NoDependencyControl) {
+    $DepsDir = Join-Path $BuildRoot 'installer-deps'
+    & powershell -ExecutionPolicy Bypass -File (Join-Path $SourceRoot 'packages\suble\win\get-dependencycontrol.ps1') $DepsDir
+    if ($LASTEXITCODE -ne 0) { throw "fetching DependencyControl failed (exit $LASTEXITCODE)" }
+    Copy-ToDirectory "$DepsDir\DependencyControl\automation\*" "$PortableOutputDir\automation\" -Recurse
+}
 
 Write-Step 'Deploying Qt'
 windeployqt --release --no-translations (Join-Path $PortableOutputDir 'suble.exe') | Out-Host

@@ -15,6 +15,8 @@
 #include <QComboBox>
 #include <QUrl>
 #include <QDesktopServices>
+#include <QDir>
+#include <QMessageBox>
 #include <QDialogButtonBox>
 #include <QFileDialog>
 #include <QFontDialog>
@@ -44,6 +46,70 @@ QWidget *PathRow(QLineEdit *edit, QPushButton *browse) {
 	layout->addWidget(browse);
 	return row;
 }
+
+/// The folders a path box names: one, or several split by '|' as Aegisub's automation paths are.
+QStringList FoldersOf(QLineEdit const *edit) {
+	QStringList folders;
+	for (QString const &part : edit->text().split('|'))
+		if (!part.trimmed().isEmpty()) folders << part.trimmed();
+	return folders;
+}
+
+/// Opens the index-th folder the box names in the system's file manager (Explorer, Finder, ...),
+/// making it first if it isn't there yet, as Suble would when it first writes there. Not in Aegisub:
+/// the owner asked for it beside the Browse buttons and the automation paths.
+void OpenFolder(QWidget *parent, QLineEdit const *edit, int index) {
+	const QStringList folders = FoldersOf(edit);
+	if (index >= folders.size()) return;
+	const QString folder = QDir::cleanPath(paths::DecodeString(folders.at(index)));
+	QDir().mkpath(folder);
+	if (!QDir(folder).exists() || !QDesktopServices::openUrl(QUrl::fromLocalFile(folder)))
+		QMessageBox::warning(parent, T("Open Folder"), T("Could not open the folder %1").arg(QDir::toNativeSeparators(folder)));
+}
+
+QPushButton *OpenFolderButton(QWidget *parent, QLineEdit *edit, int index) {
+	auto *button = new QPushButton(T("Open Folder"));
+	QObject::connect(button, &QPushButton::clicked, parent, [parent, edit, index] { OpenFolder(parent, edit, index); });
+	return button;
+}
+
+/// A path box with a Browse button and an Open Folder button beside it.
+QWidget *PathRow(QWidget *parent, QLineEdit *edit, QPushButton *browse, QPushButton **open) {
+	*open = OpenFolderButton(parent, edit, 0);
+	(*open)->setObjectName(browse->objectName().replace("Browse", "Open"));
+	QWidget *row = PathRow(edit, browse);
+	row->layout()->addWidget(*open);
+	return row;
+}
+
+/// An automation path box with an Open Folder button for each folder it names, which follow the
+/// text as it is edited; each button's tool tip is its folder.
+QWidget *AutomationPathRow(QWidget *parent, QLineEdit *edit) {
+	auto *row = new QWidget;
+	auto *layout = new QHBoxLayout(row);
+	layout->setContentsMargins(0, 0, 0, 0);
+	layout->addWidget(edit, 1);
+	auto *buttons = new QWidget;
+	auto *button_layout = new QHBoxLayout(buttons);
+	button_layout->setContentsMargins(0, 0, 0, 0);
+	layout->addWidget(buttons);
+	auto rebuild = [parent, edit, buttons, button_layout] {
+		const QStringList folders = FoldersOf(edit);
+		const auto existing = buttons->findChildren<QPushButton *>(QString(), Qt::FindDirectChildrenOnly);
+		for (int i = folders.size(); i < existing.size(); ++i) delete existing.at(i);
+		for (int i = existing.size(); i < folders.size(); ++i) {
+			auto *button = OpenFolderButton(parent, edit, i);
+			button->setObjectName(edit->objectName() + "Open" + QString::number(i + 1));
+			button_layout->addWidget(button);
+		}
+		const auto now = buttons->findChildren<QPushButton *>(QString(), Qt::FindDirectChildrenOnly);
+		for (int i = 0; i < now.size(); ++i)
+			now.at(i)->setToolTip(QDir::toNativeSeparators(QDir::cleanPath(paths::DecodeString(folders.at(i)))));
+	};
+	QObject::connect(edit, &QLineEdit::textChanged, buttons, rebuild);
+	rebuild();
+	return row;
+}
 }
 
 OptionsDialog::OptionsDialog(int scroll_step, bool soft_line_break, QWidget *parent) : QDialog(parent) {
@@ -65,6 +131,7 @@ OptionsDialog::OptionsDialog(int scroll_step, bool soft_line_break, QWidget *par
 	add_page("Interface", BuildInterfacePage(soft_line_break));
 	add_page("Colors", BuildColoursPage());
 	add_page("Backup", BuildBackupPage());
+	add_page("Automation", BuildAutomationPage());
 	pages->setCurrentRow(0);
 	connect(pages, &QListWidget::currentRowChanged, stack, &QStackedWidget::setCurrentIndex);
 
@@ -211,7 +278,7 @@ QWidget *OptionsDialog::BuildInterfacePage(bool soft_line_break) {
 	dictionary_browse_ = new QPushButton(T("Browse..."));
 	dictionary_browse_->setObjectName("dictionaryPathBrowse");
 	connect(dictionary_browse_, &QPushButton::clicked, this, [this] { BrowseInto(dictionary_path_); });
-	form->addRow(T("Dictionaries path"), PathRow(dictionary_path_, dictionary_browse_));
+	form->addRow(T("Dictionaries path"), PathRow(this, dictionary_path_, dictionary_browse_, &dictionary_open_));
 
 	// Aegisub's OptionFont: the face and the size of the text in the box.
 	edit_font_ = new QLineEdit;
@@ -527,6 +594,52 @@ QStringList OptionsDialog::ColourNames() const { return colour_values_.keys(); }
 void OptionsDialog::SetHighlightCurrentPage(bool on) { highlight_page_->setChecked(on); }
 bool OptionsDialog::HighlightCurrentPage() const { return highlight_page_->isChecked(); }
 
+QWidget *OptionsDialog::BuildAutomationPage() {
+	// Aegisub's Automation page (preferences.cpp)
+	auto *page = new QWidget;
+	auto *layout = new QVBoxLayout(page);
+	auto *general = new QGroupBox(T("General"));
+	auto *form = new QFormLayout(general);
+	layout->addWidget(general);
+	layout->addStretch(1);
+
+	automation_base_ = new QLineEdit(QStringLiteral("?data/automation/"));
+	automation_base_->setObjectName("automationBase");
+	form->addRow(T("Base path"), AutomationPathRow(this, automation_base_));
+	automation_include_ = new QLineEdit(QStringLiteral("?user/automation/include/|?data/automation/include/"));
+	automation_include_->setObjectName("automationInclude");
+	form->addRow(T("Include path"), AutomationPathRow(this, automation_include_));
+	automation_autoload_ = new QLineEdit(QStringLiteral("?user/automation/autoload/|?data/automation/autoload/"));
+	automation_autoload_->setObjectName("automationAutoload");
+	form->addRow(T("Auto-load path"), AutomationPathRow(this, automation_autoload_));
+
+	trace_level_ = new QComboBox;
+	trace_level_->setObjectName("automationTraceLevel");
+	for (const char *level : {"0: Fatal", "1: Error", "2: Warning", "3: Hint", "4: Debug", "5: Trace"})
+		trace_level_->addItem(T(level));
+	trace_level_->setCurrentIndex(3);
+	form->addRow(T("Trace level"), trace_level_);
+
+	autoreload_ = new QComboBox;
+	autoreload_->setObjectName("automationAutoreload");
+	for (const char *mode : {"No scripts", "Subtitle-local scripts", "Global autoload scripts", "All scripts"})
+		autoreload_->addItem(T(mode));
+	autoreload_->setCurrentIndex(1);
+	form->addRow(T("Autoreload on Export"), autoreload_);
+	return page;
+}
+
+void OptionsDialog::SetAutomationBasePath(QString const &path) { automation_base_->setText(path); }
+QString OptionsDialog::AutomationBasePath() const { return automation_base_->text(); }
+void OptionsDialog::SetAutomationIncludePath(QString const &path) { automation_include_->setText(path); }
+QString OptionsDialog::AutomationIncludePath() const { return automation_include_->text(); }
+void OptionsDialog::SetAutomationAutoloadPath(QString const &path) { automation_autoload_->setText(path); }
+QString OptionsDialog::AutomationAutoloadPath() const { return automation_autoload_->text(); }
+void OptionsDialog::SetTraceLevel(int level) { trace_level_->setCurrentIndex(std::clamp(level, 0, 5)); }
+int OptionsDialog::TraceLevel() const { return trace_level_->currentIndex(); }
+void OptionsDialog::SetAutoreloadMode(int mode) { autoreload_->setCurrentIndex(std::clamp(mode, 0, 3)); }
+int OptionsDialog::AutoreloadMode() const { return autoreload_->currentIndex(); }
+
 QWidget *OptionsDialog::BuildBackupPage() {
 	// Aegisub's Backup page: Automatic Save and Automatic Backup.
 	auto *page = new QWidget;
@@ -555,7 +668,7 @@ QWidget *OptionsDialog::BuildBackupPage() {
 	autosave_path_->setObjectName("autosavePath");
 	autosave_browse_ = new QPushButton(T("Browse..."));
 	autosave_browse_->setObjectName("autosavePathBrowse");
-	save_form->addRow(T("Path"), PathRow(autosave_path_, autosave_browse_));
+	save_form->addRow(T("Path"), PathRow(this, autosave_path_, autosave_browse_, &autosave_open_));
 
 	// Aegisub option "App/Auto/Save on Every Change": it saves the project itself after every change,
 	// not a copy (subs_controller.cpp), so it does not follow the Enable box above.
@@ -580,7 +693,7 @@ QWidget *OptionsDialog::BuildBackupPage() {
 	backup_path_->setObjectName("backupPath");
 	backup_browse_ = new QPushButton(T("Browse..."));
 	backup_browse_->setObjectName("backupPathBrowse");
-	backup_form->addRow(T("Path"), PathRow(backup_path_, backup_browse_));
+	backup_form->addRow(T("Path"), PathRow(this, backup_path_, backup_browse_, &backup_open_));
 
 	// The interval and the paths follow their Enable box, as in Aegisub.
 	auto follow = [this](QCheckBox *box, QList<QWidget *> const &widgets) {
@@ -589,8 +702,8 @@ QWidget *OptionsDialog::BuildBackupPage() {
 		apply();
 	};
 	// Aegisub links the interval and the path to the Enable box, but not "after every change".
-	follow(autosave_enable_, {autosave_, autosave_path_, autosave_browse_});
-	follow(backup_enable_, {backup_path_, backup_browse_});
+	follow(autosave_enable_, {autosave_, autosave_path_, autosave_browse_, autosave_open_});
+	follow(backup_enable_, {backup_path_, backup_browse_, backup_open_});
 
 	connect(autosave_browse_, &QPushButton::clicked, this, [this] { BrowseInto(autosave_path_); });
 	connect(backup_browse_, &QPushButton::clicked, this, [this] { BrowseInto(backup_path_); });

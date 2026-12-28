@@ -42,8 +42,16 @@ class QCloseEvent;
 class QDialog;
 class QTimer;
 
+class AssFile;
+
 namespace suble_qt {
 
+class ExportDialog;
+namespace automation {
+class DocumentHost;
+class LocalScriptManager;
+class Macro;
+}
 class SearchDialog;
 class SelectLinesDialog;
 
@@ -57,6 +65,7 @@ class ScreenWidget;
 class MainWindow : public QMainWindow {
 public:
 	explicit MainWindow(QWidget *parent = nullptr);
+	~MainWindow() override;
 
 	// Panels, exposed so tests can check the layout.
 	QListWidget *pagesPanel() const { return pages_; }
@@ -223,7 +232,14 @@ public:
 	bool SaveFile(QString const &path, QString *error = nullptr);   ///< always a .suble project
 	/// Export Subtitles: write the document as ASS (with the filters, in order) or TXT, in the given encoding.
 	bool ExportFile(QString const &path, suble::ExportFormat format, std::vector<std::string> const &filters,
-	                std::string const &encoding, QString *error = nullptr);
+	                std::string const &encoding, QString *error = nullptr,
+	                std::function<void(std::string const &name, AssFile &subs)> const &run_filter = {});
+	/// The Export dialog for this document, with the Automation scripts' filters and their settings
+	/// (made by their config functions), as Export Subtitles opens it. The tests use it.
+	std::unique_ptr<ExportDialog> MakeExportDialog();
+	/// Export with what the dialog says, its scripts' settings taken in; false and `error` on failure.
+	/// A script filter that fails or is cancelled writes nothing and is no error, as in Aegisub.
+	bool ExportWith(ExportDialog &dialog, QString const &path, QString *error = nullptr);
 	bool NewDocument();
 	/// Add image files as pages (embedded in the project), in natural file name order.
 	bool OpenImages(QStringList const &paths, QString *error = nullptr);
@@ -248,7 +264,30 @@ public:
 	QToolBar *mainToolBar() const { return toolbar_; }
 	QAction *actionByName(const QString &name) const;
 
+	// ---- Automation ----
+	/// The scripts the open file names (Aegisub's c->local_scripts)
+	automation::LocalScriptManager &LocalScripts() { return *local_scripts_; }
+	QMenu *automationMenu() const { return automation_menu_; }
+	/// What a macro sees of this window's document
+	std::unique_ptr<automation::DocumentHost> MakeAutomationHost();
+	/// Automation > Automation Manager: shows the (modeless) manager, or raises the open one.
+	QDialog *AutomationManager();
+	/// Run a macro by its command name ("automation/lua/<script>/<macro>"), as Aegisub's cmd::call:
+	/// only when its validation function lets it. Returns false when there is no such macro or it
+	/// may not run now.
+	bool RunMacro(std::string const &name);
+	/// Ask each macro entry of a menu whether it may run now, and whether a toggle is on
+	void ValidateAutomationMenu(QMenu *menu);
+
 private:
+	void RegenerateAutomationMenu();
+	automation::Macro *FindMacro(std::string const &name) const;
+
+	QMenu *automation_menu_ = nullptr;
+	std::unique_ptr<automation::LocalScriptManager> local_scripts_;
+	int global_scripts_listener_ = 0;
+	QPointer<QDialog> automation_manager_;
+	QString opened_from_;   ///< the file the document came from, the project or an imported script
 	QPointer<QDialog> styles_manager_;
 	QPointer<QDialog> line_style_editor_;   ///< the editor the edit box's Edit button opens
 	QPointer<QDialog> log_window_;

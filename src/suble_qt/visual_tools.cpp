@@ -90,8 +90,29 @@ void VisualTools::SetTool(Tool tool) {
 	row_ = -1;
 	spline_row_ = -1;        // the clip is read from the line again when the tool is picked
 	persp_group_ = -1;
-	if (tool == Tool::VectorClip) RefreshSpline(true);
+	if (tool == Tool::VectorClip) {
+		RefreshSpline(true);
+		// VisualToolVectorClip::SetToolbar: a line with no clip yet starts with the line tool,
+		// one with a clip with dragging
+		SetClipMode(clip_features_.empty() ? ClipMode::Line : ClipMode::Drag);
+	}
 	if (tool == Tool::Perspective) RefreshPerspective(true);
+}
+
+bool VisualTools::Hover(std::optional<std::pair<size_t, QPointF>> at) {
+	if (tool_ != Tool::VectorClip || dragging_) return false;
+	const int active = doc_.ActiveRow();
+	std::optional<QPointF> mouse;
+	if (at && active >= 0 && doc_.PageOfLine(active) == at->first) mouse = at->second;
+	const int hover = mouse ? ClipFeatureAt(*mouse) : -1;
+	// the previews follow the mouse in these modes; elsewhere only the feature under it matters
+	const bool follows = clip_mode_ == ClipMode::Line || clip_mode_ == ClipMode::Bicubic ||
+	                     clip_mode_ == ClipMode::Convert || clip_mode_ == ClipMode::Insert;
+	const bool changed = hover != hover_feature_ || mouse.has_value() != mouse_.has_value() ||
+	                     (follows && mouse != mouse_);
+	mouse_ = mouse;
+	hover_feature_ = hover;
+	return changed;
 }
 
 std::optional<QPointF> VisualTools::PositionOf(AssDialogue const &line) const {
@@ -145,7 +166,7 @@ int VisualTools::LineAt(size_t page, QPointF point) const {
 	int marker = -1, box_hit = -1;
 	for (int row = 0, rows = doc_.LineCount(); row < rows; ++row) {
 		AssDialogue const *line = doc_.Line(row);
-		if (!line || doc_.PageOfLine(row) != page) continue;
+		if (!line || line->Comment || doc_.PageOfLine(row) != page) continue;   // VisualToolBase::IsDisplayed
 		if (QLineF(LinePosition(*line), point).length() <= kGrabRadius) marker = row;
 		if (auto const box = suble::ReadBubble(*line))
 			if (point.x() >= box->x && point.x() <= box->x + box->width &&
@@ -160,7 +181,7 @@ bool VisualTools::Press(size_t page, QPointF point, QPointF view) {
 	if (tool_ == Tool::Scale) {
 		const int row = doc_.ActiveRow();
 		AssDialogue const *line = row >= 0 ? doc_.Line(row) : nullptr;
-		if (!line) return false;
+		if (!line || line->Comment) return false;
 		const auto box = suble::ReadBubble(*line);
 		start_scale_x_ = box ? box->width : 100;
 		start_scale_y_ = box ? box->height : 100;
@@ -183,7 +204,7 @@ bool VisualTools::Press(size_t page, QPointF point, QPointF view) {
 	if (tool_ == Tool::RotateZ || tool_ == Tool::RotateXY) {
 		const int row = doc_.ActiveRow();
 		AssDialogue const *line = row >= 0 ? doc_.Line(row) : nullptr;
-		if (!line) return false;
+		if (!line || line->Comment) return false;
 		row_ = row;
 		dragging_ = true;
 		const QPointF pivot = PivotOf(*line);
@@ -211,7 +232,7 @@ bool VisualTools::Press(size_t page, QPointF point, QPointF view) {
 	if (tool_ == Tool::Clip) {
 		const int row = doc_.ActiveRow();
 		AssDialogue const *line = row >= 0 ? doc_.Line(row) : nullptr;
-		if (!line) return false;
+		if (!line || line->Comment) return false;
 		row_ = row;
 		dragging_ = true;
 		bool inverse = false;
@@ -233,14 +254,14 @@ bool VisualTools::Press(size_t page, QPointF point, QPointF view) {
 
 	if (tool_ == Tool::Perspective) {
 		const int row = doc_.ActiveRow();
-		if (row < 0 || doc_.PageOfLine(row) != page) return false;
+		if (row < 0 || doc_.Line(row)->Comment || doc_.PageOfLine(row) != page) return false;
 		row_ = row;
 		return PressPerspective(point);
 	}
 
 	if (tool_ == Tool::VectorClip) {
 		const int row = doc_.ActiveRow();
-		if (row < 0 || doc_.PageOfLine(row) != page) return false;
+		if (row < 0 || doc_.Line(row)->Comment || doc_.PageOfLine(row) != page) return false;
 		row_ = row;
 		RefreshSpline();
 		dragging_ = PressVectorClip(point);
@@ -377,13 +398,13 @@ bool VisualTools::DoubleClick(size_t page, QPointF point) {
 	// active line under the mouse, and the commit is called "positioning".
 	if (tool_ == Tool::Perspective) {
 		const int active = doc_.ActiveRow();
-		if (active < 0 || doc_.PageOfLine(active) != page) return false;
+		if (active < 0 || doc_.Line(active)->Comment || doc_.PageOfLine(active) != page) return false;
 		return DoubleClickPerspective(point);
 	}
 	if (tool_ != Tool::Drag) return false;
 	const int active = doc_.ActiveRow();
 	AssDialogue *line = active >= 0 ? doc_.Line(active) : nullptr;
-	if (!line || doc_.PageOfLine(active) != page) return false;
+	if (!line || line->Comment || doc_.PageOfLine(active) != page) return false;
 	const auto pos = PositionOf(*line);
 	const QPointF delta = point - pos.value_or(QPointF(0, 0));
 
@@ -746,20 +767,20 @@ VisualTools::Marks VisualTools::MarksFor(size_t page) const {
 	const int active = doc_.ActiveRow();
 	if (tool_ == Tool::VectorClip) {
 		AssDialogue const *line = active >= 0 ? doc_.Line(active) : nullptr;
-		if (!line || doc_.PageOfLine(active) != page) return marks;
+		if (!line || line->Comment || doc_.PageOfLine(active) != page) return marks;
 		AddVectorClipShapes(marks);
 		return marks;
 	}
 	if (tool_ == Tool::Perspective) {
 		AssDialogue const *line = active >= 0 ? doc_.Line(active) : nullptr;
-		if (!line || doc_.PageOfLine(active) != page) return marks;
+		if (!line || line->Comment || doc_.PageOfLine(active) != page) return marks;
 		AddPerspectiveShapes(marks);
 		return marks;
 	}
 	if (tool_ == Tool::RotateZ || tool_ == Tool::RotateXY || tool_ == Tool::Clip) {
 		// these draw for the active line alone, on the page that line is on
 		AssDialogue const *line = active >= 0 ? doc_.Line(active) : nullptr;
-		if (!line || doc_.PageOfLine(active) != page) return marks;
+		if (!line || line->Comment || doc_.PageOfLine(active) != page) return marks;
 		if (tool_ == Tool::RotateZ) AddRotateZShapes(marks, *line);
 		else if (tool_ == Tool::RotateXY) AddRotateXYShapes(marks, *line);
 		else AddClipShapes(marks, *line);
@@ -770,7 +791,7 @@ VisualTools::Marks VisualTools::MarksFor(size_t page) const {
 	const std::set<int> selection(rows.begin(), rows.end());
 	for (int row = 0, rows = doc_.LineCount(); row < rows; ++row) {
 		AssDialogue const *line = doc_.Line(row);
-		if (!line || doc_.PageOfLine(row) != page) continue;
+		if (!line || line->Comment || doc_.PageOfLine(row) != page) continue;   // VisualToolBase::IsDisplayed
 		const QPointF at = LinePosition(*line);
 		const auto pos = std::optional<QPointF>(at);
 		if (tool_ == Tool::Drag) {
@@ -845,7 +866,9 @@ void VisualTools::MakeClipFeatures() {
 	// circle; a line or a move shows one circle.
 	clip_features_.clear();
 	picked_.clear();
+	box_added_.clear();
 	clip_feature_ = -1;
+	hover_feature_ = -1;
 	for (size_t i = 0; i < spline_.size(); ++i) {
 		SplineCurve const &curve = spline_[i];
 		if (curve.type == SplineCurve::POINT) clip_features_.push_back({i, 0, curve.p1, false});
@@ -856,6 +879,7 @@ void VisualTools::MakeClipFeatures() {
 			clip_features_.push_back({i, 3, curve.p4, false});
 		}
 	}
+	if (mouse_) hover_feature_ = ClipFeatureAt(*mouse_);
 }
 
 void VisualTools::RefreshSpline(bool force) {
@@ -906,7 +930,14 @@ void VisualTools::SaveSpline() {
 			SetTag(*line, inverse ? "\\iclip" : "\\clip", value);
 			touched.push_back(row);
 		}
+	own_commit_ = true;   // VisualToolBase::Commit blocks the commit listener around its own commit
 	doc_.Commit("visual typesetting", suble::DocumentChange::Kind::LineText, touched, CoalesceId());
+	own_commit_ = false;
+}
+
+void VisualTools::OnFileChanged() {
+	if (own_commit_ || tool_ != Tool::VectorClip) return;
+	RefreshSpline(true);
 }
 
 int VisualTools::ClipFeatureAt(QPointF point) const {
@@ -918,22 +949,30 @@ int VisualTools::ClipFeatureAt(QPointF point) const {
 
 bool VisualTools::PressVectorClip(QPointF point) {
 	const Vector2D at = ToVector(point);
-	switch (clip_mode_) {
-	case ClipMode::Drag: {
-		clip_feature_ = ClipFeatureAt(point);
-		if (clip_feature_ < 0) {
-			box_select_ = true;
-			box_from_ = box_to_ = point;
-			picked_.clear();
-			return true;
+	mouse_ = point;
+	// VisualTool::OnMouseEvent: a press on a feature drags it, and the picked ones with it, whatever
+	// the mode but removing (InitializeDrag deletes it then). Ctrl adds it to the picked ones.
+	const int hit = ClipFeatureAt(point);
+	if (hit >= 0 && clip_mode_ != ClipMode::Remove) {
+		clip_feature_ = hit;
+		feature_moved_ = false;
+		sel_changed_ = !picked_.count(size_t(hit));
+		if (sel_changed_) {
+			if (!ctrl_) picked_.clear();
+			picked_.insert(size_t(hit));
 		}
-		if (!picked_.count(size_t(clip_feature_))) {
-			picked_.clear();
-			picked_.insert(size_t(clip_feature_));
-		}
-		grab_ = point - ToPoint(clip_features_[clip_feature_].pos);
+		grab_ = point - ToPoint(clip_features_[hit].pos);
 		return true;
 	}
+	// A press away from the features ("start hold") lets go of the picked ones, unless Alt is down.
+	if (clip_mode_ != ClipMode::Remove && !alt_ && clip_features_.size() > 1) picked_.clear();
+	switch (clip_mode_) {
+	case ClipMode::Drag:
+		// InitializeHold: a box picks the features it takes in
+		box_select_ = true;
+		box_from_ = box_to_ = point;
+		box_added_.clear();
+		return true;
 	case ClipMode::Line:
 	case ClipMode::Bicubic: {
 		// VisualToolVectorClip::InitializeHold: a new shape starts with a move, otherwise the curve
@@ -1024,18 +1063,24 @@ bool VisualTools::PressVectorClip(QPointF point) {
 
 void VisualTools::MoveVectorClip(QPointF point) {
 	const Vector2D at = ToVector(point);
-	switch (clip_mode_) {
-	case ClipMode::Drag: {
-		if (box_select_) {
-			// the features inside the box are the picked ones, as Aegisub's box selection does
-			box_to_ = point;
-			const QRectF box = QRectF(box_from_, box_to_).normalized();
-			picked_.clear();
-			for (size_t i = 0; i < clip_features_.size(); ++i)
-				if (box.contains(ToPoint(clip_features_[i].pos))) picked_.insert(i);
-			return;
-		}
-		if (clip_feature_ < 0) return;
+	mouse_ = point;
+	if (box_select_) {
+		// VisualToolVectorClip::UpdateHold: the features inside the box are added to the picked
+		// ones, and only those the box itself added are let go again when it leaves them
+		box_to_ = point;
+		const QRectF box = QRectF(box_from_, box_to_).normalized();
+		std::set<size_t> boxed;
+		for (size_t i = 0; i < clip_features_.size(); ++i)
+			if (box.contains(ToPoint(clip_features_[i].pos))) boxed.insert(i);
+		for (size_t i : boxed)
+			if (!picked_.count(i)) box_added_.insert(i);
+		picked_.insert(boxed.begin(), boxed.end());
+		for (size_t i : box_added_)
+			if (!boxed.count(i)) picked_.erase(i);
+		return;
+	}
+	if (clip_feature_ >= 0) {
+		feature_moved_ = true;
 		const QPointF wanted = point - grab_;
 		const Vector2D delta = ToVector(wanted) - clip_features_[clip_feature_].pos;
 		// every picked feature moves by the same step
@@ -1056,6 +1101,7 @@ void VisualTools::MoveVectorClip(QPointF point) {
 		SaveSpline();
 		return;
 	}
+	switch (clip_mode_) {
 	case ClipMode::Line:
 		if (spline_.empty()) return;
 		spline_.back().EndPoint() = at;
@@ -1067,10 +1113,12 @@ void VisualTools::MoveVectorClip(QPointF point) {
 		SplineCurve &curve = spline_.back();
 		curve.EndPoint() = at;
 		if (spline_.size() > 1) {
-			SplineCurve const &before = spline_[spline_.size() - 2];
+			// VisualToolVectorClip::UpdateHold takes the direction from spline.back(), which is this
+			// very curve: from where its second handle was left by the last move toward its end. So
+			// the first handle follows the way the mouse is going, and it is kept that way here.
+			SplineCurve const &c0 = spline_.back();
 			const float len = (curve.p4 - curve.p1).Len();
-			const Vector2D along = before.type == SplineCurve::LINE ? before.p2 - before.p1
-			                                                        : before.p4 - before.p3;
+			const Vector2D along = c0.type == SplineCurve::LINE ? c0.p2 - c0.p1 : c0.p4 - c0.p3;
 			curve.p2 = along.Unit() * (0.25f * len) + curve.p1;
 		}
 		else curve.p2 = curve.p1 * 0.75 + curve.p4 * 0.25;
@@ -1103,6 +1151,26 @@ void VisualTools::ReleaseVectorClip() {
 		box_select_ = false;
 		return;
 	}
+	if (clip_feature_ >= 0) {
+		// a click that didn't move the feature: Ctrl lets go of it, otherwise it alone is picked,
+		// unless this very press is what picked it (VisualTool::OnMouseEvent, end drag)
+		if (!feature_moved_ && !sel_changed_) {
+			if (ctrl_) picked_.erase(size_t(clip_feature_));
+			else picked_ = {size_t(clip_feature_)};
+		}
+		clip_feature_ = -1;
+		hover_feature_ = mouse_ ? ClipFeatureAt(*mouse_) : -1;
+		return;
+	}
+	// VisualTool::OnMouseEvent runs UpdateHold once more as the button comes up. For a new bezier this
+	// is what lines its first handle up with the curve: the first pass took its direction from a second
+	// handle that wasn't placed yet, and this one from where the first pass put it (a quarter of the
+	// way from the end), so a curve clicked in starts out straight, its handles at a quarter and three
+	// quarters, as Aegisub's do.
+	if (mouse_ && !spline_.empty() &&
+	    (clip_mode_ == ClipMode::Line || clip_mode_ == ClipMode::Bicubic ||
+	     clip_mode_ == ClipMode::Freehand || clip_mode_ == ClipMode::FreehandSmooth))
+		MoveVectorClip(*mouse_);
 	if (clip_mode_ == ClipMode::Freehand || clip_mode_ == ClipMode::FreehandSmooth) {
 		if (clip_mode_ == ClipMode::FreehandSmooth) spline_.Smooth();
 		MakeClipFeatures();
@@ -1157,12 +1225,66 @@ void VisualTools::AddVectorClipShapes(Marks &marks) const {
 		marks.shapes.push_back(box);
 	}
 
+	// the feature being moved, or else the one under the mouse, is Aegisub's active_feature
+	const int active = clip_feature_ >= 0 ? clip_feature_ : box_select_ ? -1 : hover_feature_;
+	auto &spline = const_cast<Spline &>(spline_);
+	Spline::iterator nearest = spline.end();
+	float t = 0;
+	Vector2D pt;
+	if (mouse_) spline.GetClosestParametricPoint(ToVector(*mouse_), nearest, t, pt);
+
+	// Convert and insert light up the curve a click would act on
+	if ((clip_mode_ == ClipMode::Convert || clip_mode_ == ClipMode::Insert) && active < 0 && mouse_ &&
+	    points.size() > 2) {
+		const auto curve_points = spline.GetPointList(nearest);
+		if (!curve_points.empty()) {
+			Shape lit;
+			lit.kind = Shape::Kind::Polyline;
+			for (size_t i = 0; i + 1 < curve_points.size(); i += 2)
+				lit.points.push_back(QPointF(curve_points[i], curve_points[i + 1]));
+			lit.pen = Ink::HighlightSecondary;
+			lit.pen_width = 2;
+			marks.shapes.push_back(lit);
+		}
+	}
+
 	for (size_t i = 0; i < clip_features_.size(); ++i) {
 		Marks::Point point;
 		point.at = ToPoint(clip_features_[i].pos);
 		point.square = clip_features_[i].square;
-		point.state = int(i) == clip_feature_ ? 2 : picked_.count(i) ? 1 : 0;
+		point.state = int(i) == active ? 2 : picked_.count(i) ? 1 : 0;
 		marks.points.push_back(point);
+	}
+
+	// Line and bezier: dashed lines from the mouse to where the shape began and to where it ends now
+	if ((clip_mode_ == ClipMode::Line || clip_mode_ == ClipMode::Bicubic) && mouse_) {
+		auto start = std::find_if(spline_.rbegin(), spline_.rend(),
+		                          [](SplineCurve const &c) { return c.type == SplineCurve::POINT; });
+		std::vector<Vector2D> ends;
+		if (start != spline_.rend()) ends.push_back(start->p1);
+		ends.push_back(spline.back().EndPoint());
+		for (Vector2D const &end : ends) {
+			Shape preview;
+			preview.kind = Shape::Kind::Line;
+			preview.points = {*mouse_, ToPoint(end)};
+			preview.pen = Ink::LinesPrimary;
+			preview.pen_alpha = 0.5;
+			preview.dashed = true;
+			marks.shapes.push_back(preview);
+		}
+	}
+
+	// Insert: where the new point would go
+	if (clip_mode_ == ClipMode::Insert && mouse_) {
+		Shape where;
+		where.kind = Shape::Kind::Circle;
+		where.points = {ToPoint(pt)};
+		where.radius = 4;
+		where.pen = Ink::LinesPrimary;
+		where.pen_alpha = 0.5;
+		where.fill = Ink::LinesPrimary;
+		where.fill_alpha = 0.6;
+		marks.shapes.push_back(where);
 	}
 }
 

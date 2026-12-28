@@ -81,6 +81,11 @@ public:
 	void Release();
 	bool Dragging() const { return dragging_; }
 
+	/// Where the mouse is over the pages while no button is held, or nothing once it has left them, as
+	/// Aegisub's tools track mouse_pos: the vector clip shows what a click would do there. Returns true
+	/// when what the tool draws may have changed.
+	bool Hover(std::optional<std::pair<size_t, QPointF>> at);
+
 	/// A double-click in the Drag tool, as Aegisub's VisualToolDrag::OnDoubleClick: every selected line
 	/// moves by the step that puts the active line under the mouse.
 	bool DoubleClick(size_t page, QPointF point);
@@ -174,6 +179,10 @@ public:
 	ClipMode CurrentClipMode() const { return clip_mode_; }
 	/// Read the active line's clip into the spline again, unless one is being drawn right now.
 	void RefreshSpline(bool force = false);
+	/// The lines changed (Aegisub's VisualToolBase::OnCommit): the vector clip reads the active line's
+	/// clip again, as VisualToolVectorClip::DoRefresh does, so an undo, a redo or a macro's change
+	/// shows. The tool's own saves don't count, as Aegisub blocks its commit listener around them.
+	void OnFileChanged();
 	/// What the spline holds, for the tests.
 	Spline const &spline() const { return spline_; }
 
@@ -242,7 +251,13 @@ private:
 	std::set<size_t> picked_;        ///< the features a box or a click has picked out
 	int clip_feature_ = -1;          ///< the one being moved
 	int spline_row_ = -1;            ///< the line the spline was read from
+	bool own_commit_ = false;        ///< the vector clip is saving the spline itself
 	bool box_select_ = false;        ///< a box is being dragged over the features
+	std::set<size_t> box_added_;     ///< the features the box picked that were not picked before
+	int hover_feature_ = -1;         ///< the feature under the mouse, Aegisub's active_feature
+	std::optional<QPointF> mouse_;   ///< where the mouse is on the active line's page, Aegisub's mouse_pos
+	bool sel_changed_ = false;       ///< the press picked the feature it was on
+	bool feature_moved_ = false;     ///< the feature being held has been moved
 	QPointF box_from_, box_to_;
 	bool clip_inverse_ = false;   ///< the line's clip is an \iclip, so the shading is the other way
 	double view_scale_ = 1;

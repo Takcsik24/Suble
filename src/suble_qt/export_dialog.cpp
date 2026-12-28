@@ -19,8 +19,11 @@
 
 namespace suble_qt {
 
-ExportDialog::ExportDialog(std::string const& filters, std::string const& encoding, suble::ExportFormat format, QWidget *parent)
+ExportDialog::ExportDialog(std::string const& filters, std::string const& encoding, suble::ExportFormat format, QWidget *parent,
+                           ScriptFilters const &scripts)
 : QDialog(parent), info_(suble::ExportFilters()) {
+	// Aegisub's chain: its own filters registered first, then the scripts' as they loaded
+	info_.insert(info_.end(), scripts.filters.begin(), scripts.filters.end());
 	setWindowTitle(T("Export"));
 	setWindowIcon(Icon("export_menu"));   // as Aegisub's dialog_export.cpp: SetIcons(GETICONS(export_menu))
 	setObjectName("exportDialog");
@@ -94,15 +97,42 @@ ExportDialog::ExportDialog(std::string const& filters, std::string const& encodi
 	connect(buttonbox, &QDialogButtonBox::accepted, this, &QDialog::accept);
 	connect(buttonbox, &QDialogButtonBox::rejected, this, &QDialog::reject);
 
+	// AssExporter::DrawSettings: beside the filters, a box with each filter's settings, shown while it
+	// is checked
+	options_ = new QWidget;
+	auto *opt_sizer = new QVBoxLayout(options_);
+	opt_sizer->setContentsMargins(0, 0, 0, 0);
+	if (scripts.settings) {
+		for (auto const &f : info_) {
+			auto *settings = new QGroupBox(QString::fromStdString(f.name));
+			if (QWidget *window = scripts.settings(f.name, settings)) {
+				auto *layout = new QVBoxLayout(settings);
+				layout->addWidget(window);
+				opt_sizer->addWidget(settings);
+				settings->hide();
+				settings_[f.name] = settings;
+			}
+			else {
+				delete settings;
+			}
+		}
+	}
+	opt_sizer->addStretch(1);
+
+	auto *horz_sizer = new QHBoxLayout;
+	horz_sizer->addWidget(box);
+	horz_sizer->addWidget(options_, 1);
 	auto *main = new QVBoxLayout(this);
-	main->addWidget(box, 1);
+	main->addLayout(horz_sizer, 1);
 	main->addWidget(buttonbox);
+	main->setSizeConstraint(QLayout::SetFixedSize);   // Fit, again whenever a box comes or goes
 
 	connect(up_, &QPushButton::clicked, this, [this] { Swap(filters_->currentRow() - 1, 0); });
 	connect(down_, &QPushButton::clicked, this, [this] { Swap(filters_->currentRow(), 1); });
 	connect(all_, &QPushButton::clicked, this, [this] { SetAll(true); });
 	connect(none_, &QPushButton::clicked, this, [this] { SetAll(false); });
 	connect(filters_, &QListWidget::currentRowChanged, this, [this](int) { ShowDescription(); });
+	connect(filters_, &QListWidget::itemChanged, this, [this](QListWidgetItem *) { RefreshOptions(); });
 	connect(format_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int) { RefreshFormat(); });
 	if (filters_->count() > 0) filters_->setCurrentRow(0);
 	RefreshFormat();
@@ -152,14 +182,26 @@ void ExportDialog::RefreshFormat() {
 	for (QWidget *w : {static_cast<QWidget *>(filters_), static_cast<QWidget *>(up_), static_cast<QWidget *>(down_),
 	                   static_cast<QWidget *>(all_), static_cast<QWidget *>(none_), static_cast<QWidget *>(description_)})
 		w->setEnabled(filters);
+	options_->setVisible(filters);   // opt_sizer->ShowItems(filters_apply)
+	if (filters) RefreshOptions();
+}
+
+void ExportDialog::RefreshOptions() {
+	for (int i = 0; i < filters_->count(); ++i) {
+		auto it = settings_.find(filters_->item(i)->text().toStdString());
+		if (it != settings_.end()) it->second->setVisible(filters_->item(i)->checkState() == Qt::Checked);
+	}
+}
+
+QGroupBox *ExportDialog::settingsBox(std::string const &name) const {
+	auto it = settings_.find(name);
+	return it == settings_.end() ? nullptr : it->second;
 }
 
 void ExportDialog::ShowDescription() {
 	const int row = filters_->currentRow();
 	if (row < 0 || row >= static_cast<int>(info_.size())) { description_->clear(); return; }
-	QString text = QString::fromStdString(info_[row].description);
-	if (!info_[row].available) text += "\n" + T("Not available yet: it needs the automation (Lua) support.");
-	description_->setPlainText(text);
+	description_->setPlainText(QString::fromStdString(info_[row].description));
 }
 
 }

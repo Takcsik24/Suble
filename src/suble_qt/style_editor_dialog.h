@@ -21,7 +21,8 @@ namespace suble_qt {
 /// A colour swatch button with an alpha channel (Aegisub ColourButton).
 class ColorButton : public QPushButton {
 public:
-	explicit ColorButton(agi::Color color, QWidget *parent = nullptr);
+	/// alpha: whether the colour dialog it opens shows the alpha channel too, as Aegisub's has it
+	explicit ColorButton(agi::Color color, QWidget *parent = nullptr, bool alpha = true);
 	agi::Color color() const { return color_; }
 	void setColor(agi::Color color);
 	/// Called after the user picked a colour.
@@ -34,6 +35,7 @@ public:
 private:
 	void Pick();
 	agi::Color color_;
+	bool alpha_;
 	QPointer<QDialog> picker_;
 };
 

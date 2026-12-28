@@ -38,6 +38,25 @@ QPalette DarkPalette() {
 	p.setColor(QPalette::Disabled, QPalette::Highlight, QColor(0x50, 0x50, 0x50));
 	return p;
 }
+
+QPalette LightPalette() {
+	// The style's own palette when it is a light one (Fusion's is), otherwise Qt's light set built from
+	// the usual light grey, with white boxes and black text.
+	if (QApplication::style()) {
+		const QPalette standard = QApplication::style()->standardPalette();
+		if (standard.color(QPalette::Window).lightness() >= 128) return standard;
+	}
+	const QColor window(0xef, 0xef, 0xef);
+	QPalette p(window, window);
+	p.setColor(QPalette::Base, Qt::white);
+	p.setColor(QPalette::AlternateBase, QColor(0xf7, 0xf7, 0xf7));
+	p.setColor(QPalette::ToolTipBase, QColor(0xff, 0xff, 0xdc));
+	for (QPalette::ColorRole role : {QPalette::WindowText, QPalette::Text, QPalette::ButtonText, QPalette::ToolTipText})
+		p.setColor(role, Qt::black);
+	p.setColor(QPalette::Highlight, QColor(0x30, 0x8c, 0xc6));
+	p.setColor(QPalette::HighlightedText, Qt::white);
+	return p;
+}
 }
 
 Mode Current() {
@@ -56,7 +75,7 @@ void Apply() {
 	// The style stays the one the platform gave us: on Windows 11 and on most desktops it draws dark
 	// by itself once the colour scheme says so, and it looks like the rest of the system, which no
 	// style of ours would. Only the colour scheme is set here.
-#if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
+#if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)   // QStyleHints::setColorScheme is new in Qt 6.8
 	QGuiApplication::styleHints()->setColorScheme(dark ? Qt::ColorScheme::Dark : Qt::ColorScheme::Light);
 #endif
 	// Whether a palette of our own is in force. Setting one at all stops Qt from following the system,
@@ -68,8 +87,16 @@ void Apply() {
 		QApplication::setPalette(standard);
 		ours = false;
 	}
-	if (dark && QApplication::palette().color(QPalette::Window).lightness() >= 128) {
+	const bool window_light = QApplication::palette().color(QPalette::Window).lightness() >= 128;
+	if (dark && window_light) {
 		QApplication::setPalette(DarkPalette());
+		ours = true;
+	}
+	// And the other way: a desktop set to dark (Ubuntu's Dark style, through the AppImage's Qt, which
+	// is older than 6.8 and cannot be asked for a colour scheme) hands over a dark palette, which would
+	// stay when Light is chosen. Then a light one of ours goes on.
+	else if (!dark && !window_light) {
+		QApplication::setPalette(LightPalette());
 		ours = true;
 	}
 }

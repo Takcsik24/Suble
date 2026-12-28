@@ -45,7 +45,7 @@ constexpr const char *kDefaultPreviewText = "Suble\\N0123 \xE6\x97\xA5\xE6\x9C\x
 
 // ---- ColorButton ----
 
-ColorButton::ColorButton(agi::Color color, QWidget *parent) : QPushButton(parent), color_(color) {
+ColorButton::ColorButton(agi::Color color, QWidget *parent, bool alpha) : QPushButton(parent), color_(color), alpha_(alpha) {
 	setFixedSize(55, 24);
 	connect(this, &QPushButton::clicked, this, [this] { Pick(); });
 	setColor(color);
@@ -73,7 +73,7 @@ void ColorButton::Pick() {
 	}
 	// Aegisub's GetColorFromUser: the colour follows the dialog live; Cancel gives the original back.
 	// The dialog is modeless and belongs to the window of this button.
-	auto *dialog = new ColorPickerDialog(color_, true, window());
+	auto *dialog = new ColorPickerDialog(color_, alpha_, window());
 	dialog->setAttribute(Qt::WA_DeleteOnClose);
 	dialog->on_change = [this](agi::Color c) {
 		setColor(c);
