@@ -11,6 +11,8 @@
 #include "warnings_dialog.h"
 #include "suble/warnings.h"
 
+#include <QElapsedTimer>
+#include <deque>
 #include <QMainWindow>
 #include <QPointer>
 #include <utility>
@@ -463,6 +465,10 @@ private:
 	QWidget *bubble_extras_ = nullptr;       ///< Numbers, Linked move and Renumber, moved as one
 	QHBoxLayout *bubble_main_row_ = nullptr;
 	QHBoxLayout *bubble_extra_row_ = nullptr;
+	QElapsedTimer bubble_row_clock_;        ///< times the bubble row's flips between one line and two
+	std::deque<std::pair<qint64, int>> bubble_row_flips_;  ///< when it last flipped and at what width, to catch a flip-flop loop
+	bool bubble_row_frozen_ = false;       ///< a flip-flop was caught: the row holds while the width stays in the band
+	std::pair<int, int> bubble_row_band_;  ///< the narrowest and widest widths the flip-flop went between
 	QCheckBox *numbers_box_ = nullptr;
 	QCheckBox *linked_move_box_ = nullptr;
 	bool show_bubble_numbers_ = true;

@@ -5253,6 +5253,59 @@ private Q_SLOTS:
 		QSettings().setValue("screen/detached/enabled", false);
 	}
 
+	void bubbleRowStopsFlipFlopping() {
+		// The owner's AppImage: in a narrow detached screen the bar under the picture flipped between one
+		// line and two, the desktop answering each change of height with a width on the other side of
+		// the line. Flipping that fast is a loop, not someone resizing: after two flips in a moment the
+		// row holds, and it follows the width again once that really moves.
+		QSettings().setValue("screen/detached/enabled", false);
+		QTemporaryDir dir;
+		MainWindow w;
+		w.resize(1400, 900);
+		w.show();
+		QVERIFY(QTest::qWaitForWindowExposed(&w));
+		QVERIFY(w.OpenFile(WriteAss(dir)));
+		QVERIFY(w.OpenImages(WriteImages(dir, 2, 1332, 1915)));
+		QApplication::processEvents();
+		w.actionByName("screen/detach")->trigger();
+		QApplication::processEvents();
+		QDialog *window = w.detachedScreen();
+		QVERIFY(QTest::qWaitForWindowExposed(window));
+		QTest::qWait(700);   // well past anything the opening did
+		auto *bubble = w.findChild<QWidget *>("addBubbleButton");
+		auto *renumber = w.findChild<QWidget *>("renumberButton");
+		auto split = [&] { return renumber->mapTo(window, QPoint()).y() > bubble->mapTo(window, QPoint()).y() + 4; };
+		auto settle = [] { for (int i = 0; i < 3; ++i) QApplication::processEvents(); };
+
+		window->resize(900, window->height());
+		settle();
+		QVERIFY(!split());
+		// the desktop's back and forth, faster than anyone drags
+		int flips = 0;
+		bool was = split();
+		for (int i = 0; i < 8; ++i) {
+			window->resize(i % 2 ? 900 : 520, window->height());
+			settle();
+			if (split() != was) { ++flips; was = split(); }
+		}
+		QVERIFY2(flips <= 2, qPrintable(QString("the row flipped %1 times").arg(flips)));
+
+		// a width that really moves is followed again, in either direction
+		QTest::qWait(700);
+		window->resize(1100, window->height());
+		settle();
+		QVERIFY(!split());
+		QTest::qWait(700);
+		window->resize(480, window->height());
+		settle();
+		QVERIFY(split());
+
+		w.actionByName("screen/detach")->trigger();
+		QApplication::processEvents();
+		QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+		QSettings().setValue("screen/detached/enabled", false);
+	}
+
 	void detachedScreenComesBackToTheSameWindowAtTheSameZoom() {
 		// Stepping the zoom down and back up again leaves the window the size it was at each step, and
 		// the picture filling it. The row under the picture wraps to a second line as the window
