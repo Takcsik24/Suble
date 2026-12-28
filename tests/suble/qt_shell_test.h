@@ -7845,6 +7845,23 @@ end)
 		Autoload(QString());
 	}
 
+	void playResYFitsTheTallestPage() {
+		// Scripts that render lines (SubInspector: Gradient Everything) use a PlayResX by PlayResY frame,
+		// while Suble draws each page at its own height, so the header is kept at the tallest page's
+		// height in script units: 800 wide, a 400 x 600 page is 1200 tall (the owner's choice)
+		QTemporaryDir dir;
+		MainWindow w;
+		QVERIFY(w.OpenFile(WriteAssNoBubbles(dir)));   // PlayResX 800, PlayResY 600
+		QCOMPARE(w.document().Ass().GetScriptInfoAsInt("PlayResY"), 600);   // no pages: left alone
+		QVERIFY(w.OpenImages(WriteImages(dir, 1, 400, 600)));
+		QCOMPARE(w.document().Ass().GetScriptInfoAsInt("PlayResY"), 1200);
+		// a taller page raises it; what Suble draws stays the same, as it never read the header's
+		QTemporaryDir more;
+		QVERIFY(w.AddImagesAsking(WriteImages(more, 1, 400, 1000)));
+		QCOMPARE(w.document().Ass().GetScriptInfoAsInt("PlayResY"), 2000);
+		QVERIFY(QString::fromStdString(w.document().ScriptText()).contains("PlayResY: 2000"));
+	}
+
 	void automationMacroClipsShowInTheVectorClipTool() {
 		// Shapery's Shape to clip gives a drawing a \clip of its own shape: the vector clip shows it at
 		// once, and an undo takes it away again (Aegisub's VisualToolBase::OnCommit re-reads the line)
