@@ -509,6 +509,14 @@ private Q_SLOTS:
 		QCOMPARE(w.document().LineCount(), lines + 2);
 	}
 
+	void toolTipsComeUpAtOnce() {
+		// no fading or sliding in, as Aegisub's tooltips: over the page the fade blended with the wrong
+		// picture, so the tooltip's background seemed to change colour
+		suble_qt::theme::Apply();
+		QVERIFY(!QApplication::isEffectEnabled(Qt::UI_FadeTooltip));
+		QVERIFY(!QApplication::isEffectEnabled(Qt::UI_AnimateTooltip));
+	}
+
 	void bubbleBarButtonsSayWhatTheyDo() {
 		// every button and toggle under the screen has a tooltip, Renumber included
 		MainWindow w;

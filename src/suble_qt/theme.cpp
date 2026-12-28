@@ -72,6 +72,11 @@ void Apply() {
 		QApplication::setPalette(DarkPalette());
 		ours = true;
 	}
+	// Tooltips come up at once, as Aegisub's do. Qt on Windows fades or slides them in when the system
+	// says so, blending with a picture of what is under them, and over the page view that picture is
+	// not what is there, so a tooltip's background seemed to change colour as it came up.
+	QApplication::setEffectEnabled(Qt::UI_FadeTooltip, false);
+	QApplication::setEffectEnabled(Qt::UI_AnimateTooltip, false);
 }
 
 }
