@@ -837,9 +837,11 @@ private Q_SLOTS:
 		QCOMPARE(squares, 2);
 
 		// Convert turns that curve back into a line, pressed halfway along it, away from its control
-		// points (the curve runs from 40,60 to 100,600 in script units; halfway is about 57.5,229)
+		// points (it runs from 40,60 to 100,600 in script units with its handles at 79.03,190.1 and
+		// 85,465, as Aegisub's UpdateHold puts them; halfway is about 79,328.2)
+		QVERIFY2(line_text().contains("b 79.03 190.1 85 465 100 600"), qPrintable(line_text()));
 		w.actionByName("visual/vclip/convert")->setChecked(true);
-		QVERIFY(w.screen()->on_press(0, QPointF(57.5 / units, 229 / units), QPoint(0, 0)));
+		QVERIFY(w.screen()->on_press(0, QPointF(79 / units, 328.2 / units), QPoint(0, 0)));
 		w.screen()->on_release();
 		squares = 0;
 		for (auto const &point : w.screen()->CurrentToolMarks().front().points)

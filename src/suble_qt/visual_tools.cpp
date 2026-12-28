@@ -1113,10 +1113,12 @@ void VisualTools::MoveVectorClip(QPointF point) {
 		SplineCurve &curve = spline_.back();
 		curve.EndPoint() = at;
 		if (spline_.size() > 1) {
-			SplineCurve const &before = spline_[spline_.size() - 2];
+			// VisualToolVectorClip::UpdateHold takes the direction from spline.back(), which is this
+			// very curve: from where its second handle was left by the last move toward its end. So
+			// the first handle follows the way the mouse is going, and it is kept that way here.
+			SplineCurve const &c0 = spline_.back();
 			const float len = (curve.p4 - curve.p1).Len();
-			const Vector2D along = before.type == SplineCurve::LINE ? before.p2 - before.p1
-			                                                        : before.p4 - before.p3;
+			const Vector2D along = c0.type == SplineCurve::LINE ? c0.p2 - c0.p1 : c0.p4 - c0.p3;
 			curve.p2 = along.Unit() * (0.25f * len) + curve.p1;
 		}
 		else curve.p2 = curve.p1 * 0.75 + curve.p4 * 0.25;
