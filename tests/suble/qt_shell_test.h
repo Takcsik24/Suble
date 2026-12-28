@@ -7758,6 +7758,35 @@ end)
 		QDesktopServices::unsetUrlHandler("file");
 	}
 
+	void automationGreyedOutMacrosSayWhy() {
+		// ASSWipe-like: no video, so the macro is greyed out, and the reason its validation gives shows
+		// in the status bar as the mouse passes over it, as Aegisub's Windows menus show it
+		using namespace suble_qt;
+		QTemporaryDir dir;
+		QDir(dir.path()).mkpath("autoload");
+		QVERIFY(QFile::copy(QStringLiteral(SUBLE_SOURCE_ROOT "/tests/suble/automation/needs_video.lua"), dir.filePath("autoload/needs_video.lua")));
+		AutomationMessages().clear();
+		Autoload(dir.filePath("autoload"));
+		MainWindow w;
+		w.resize(1200, 800);
+		w.show();
+		QMenu *menu = nullptr;
+		QAction *item = nullptr;
+		for (QMenu *m : w.findChildren<QMenu *>())
+			for (QAction *a : m->actions())
+				if (a->text() == "Needs video") { menu = m; item = a; }
+		QVERIFY(menu && item);
+		menu->popup(QPoint(10, 10));
+		QTest::qWait(50);
+		QVERIFY(!item->isEnabled());
+		const QPoint over = menu->actionGeometry(item).center();
+		QMouseEvent move(QEvent::MouseMove, QPointF(over), menu->mapToGlobal(QPointF(over)), Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+		QApplication::sendEvent(menu, &move);
+		QCOMPARE(w.statusBar()->currentMessage(), QString("A video must be loaded to run Needs video."));
+		menu->hide();
+		Autoload(QString());
+	}
+
 	void automationMacroClipsShowInTheVectorClipTool() {
 		// Shapery's Shape to clip gives a drawing a \clip of its own shape: the vector clip shows it at
 		// once, and an undo takes it away again (Aegisub's VisualToolBase::OnCommit re-reads the line)

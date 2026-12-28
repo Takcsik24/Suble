@@ -68,6 +68,7 @@
 #include <QLabel>
 #include <QListWidget>
 #include <QMenu>
+#include <QMouseEvent>
 #include <QMenuBar>
 #include <QPlainTextEdit>
 #include <QSlider>
@@ -200,6 +201,8 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
 	RegenerateAutomationMenu();
 	UpdateUi();
 	statusBar()->showMessage(T("Ready"));
+	// the reason a greyed-out menu entry gives, shown as the mouse passes over it (see eventFilter)
+	qApp->installEventFilter(this);
 }
 
 MainWindow::~MainWindow() {
@@ -2350,6 +2353,22 @@ void MainWindow::SyncSelectionFromDocument() {
 }
 
 bool MainWindow::eventFilter(QObject *watched, QEvent *event) {
+	// Aegisub's menus are Windows' own, which tell the window about an entry under the mouse even
+	// when it is greyed out, so its help shows in the status bar: a macro's validation says why it
+	// can't run there ("A video must be loaded to run ASSWipe."). Qt's Windows 11 style passes over
+	// greyed-out entries, so this window shows the help of one itself, for its own menus.
+	if (event->type() == QEvent::MouseMove) {
+		if (auto *menu = qobject_cast<QMenu *>(watched)) {
+			bool ours = false;
+			for (QWidget *up = menu->parentWidget(); up; up = up->parentWidget())
+				if (up == this) { ours = true; break; }
+			if (ours) {
+				QAction *under = menu->actionAt(static_cast<QMouseEvent *>(event)->position().toPoint());
+				if (under && !under->isEnabled()) statusBar()->showMessage(under->statusTip());
+				else if (!under) statusBar()->clearMessage();
+			}
+		}
+	}
 	// The bubble row keeps everything on one line while there is room, and lets the toggles and
 	// Renumber drop below when the screen is narrow, as the edit bar does with its own groups.
 	if (event->type() == QEvent::Resize && bubble_extras_ && watched->objectName() == "bubbleRow") {
