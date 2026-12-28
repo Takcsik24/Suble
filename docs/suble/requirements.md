@@ -172,11 +172,13 @@ The tools reach past the pages. Aegisub's display is the picture and nothing els
 
 ### What is built so far
 
-- The bar holds Standard (A), Drag (S) and Scale (H), with Aegisub's own names, help text and
-  shortcuts. Aegisub's Standard sets the position on a double-click; in Suble that adds a bubble, and
-  positioning by double-click is the Drag tool's, which Aegisub gives it too
+- The bar holds every tool of section 7, in Aegisub's order and with its names, help text and
+  shortcuts: Standard (A), Drag (S), Rotate Z (D), Rotate XY (F), Apply 3D Perspective (G), Scale (H),
+  Clip (J) and Vector Clip (K); the vector clip and the perspective tool bring their own bars, each
+  described below. Aegisub's Standard sets the position on a double-click; in Suble that adds a
+  bubble, and positioning by double-click is the Drag tool's, which Aegisub gives it too
   (`VisualToolDrag::OnDoubleClick`): the whole selection moves by the step that puts the active line
-  under the mouse, committed as "positioning". The other tools of section 7 are still to come.
+  under the mouse, committed as "positioning".
 - Everything a tool draws is clipped to its page. Aegisub draws straight onto the video, so nothing it
   draws can leave the picture; Suble's pages sit on a canvas with room around them and more pages
   beside them, and the perspective grid runs off towards its vanishing point hundreds of thousands of
@@ -500,8 +502,8 @@ ASS layers are kept: higher layers draw on top. Bubbles start on layer 0, their 
   zoom follows the wheel, so up is larger), which is the direction the wheel has over the screen too.
 - The number boxes are drawn by the screen widget over the pages, the same size at any zoom. They are
   never drawn into `RenderPage`, so snapshots, copies and exports do not carry them.
-- Still to come with the visual tools: dragging a bubble, and with it the linked move the setting
-  already keeps.
+- The Drag tool drags a bubble like any line, and with Linked move on its text line goes with it by
+  the same step (section 7).
 
 ## 10. Fit text to bubble
 
