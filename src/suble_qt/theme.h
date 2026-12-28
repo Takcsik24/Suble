@@ -12,9 +12,6 @@ Mode Current();
 void SetCurrent(Mode mode);
 /// Paint the application in the current mode. Call it once at start-up and after the option changes.
 void Apply();
-/// Makes every tooltip solid as it comes up: a see-through tooltip colour is laid over the window
-/// colour. Apply does it.
-void MakeToolTipsSolid();
 /// "Dark" or "Light", for the Options window.
 QString NameOf(Mode mode);
 
