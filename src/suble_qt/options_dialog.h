@@ -18,8 +18,12 @@ class QDoubleSpinBox;
 
 namespace suble_qt {
 
+class HotkeysPage;
+
 class OptionsDialog : public QDialog {
 public:
+	/// Interface > Hotkeys, which keeps its own keys until Apply
+	HotkeysPage *Hotkeys() const { return hotkeys_page_; }
 	explicit OptionsDialog(int scroll_step, bool soft_line_break = false, QWidget *parent = nullptr);
 	bool SoftLineBreak() const;
 	/// Aegisub option "Video/Default Zoom": index into 12.5%, 25%, ... 300% (Aegisub default 7 = 100%; Suble uses 3 = 50%).
@@ -258,6 +262,7 @@ private:
 	QComboBox *theme_ = nullptr;
 	QComboBox *colour_theme_ = nullptr;
 	QPushButton *theme_credit_ = nullptr;
+	HotkeysPage *hotkeys_page_ = nullptr;
 	QWidget *colours_page_ = nullptr;   ///< the tallest page, which decides how big the window opens
 	QHash<QString, QPushButton *> colour_buttons_;
 	QHash<QString, QColor> colour_values_;

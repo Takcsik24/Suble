@@ -17,6 +17,7 @@
 #include "log_window.h"
 #include "i18n.h"
 #include "options_dialog.h"
+#include "hotkeys_page.h"
 #include "paste_over_dialog.h"
 #include "search_dialog.h"
 #include "select_lines_dialog.h"
@@ -33,6 +34,8 @@
 #include "theme.h"
 #include "visual_tools.h"
 #include "translations.h"
+#include "command_help.h"
+#include "hotkeys.h"
 #ifdef SUBLE_HUNSPELL
 #include "spellcheck_dialog.h"
 #include "spellcheck_service.h"
@@ -53,6 +56,7 @@
 #include "suble/tag_edit.h"
 
 #include <libaegisub/format.h>
+#include <libaegisub/hotkey.h>
 
 #include <QAction>
 #include <QClipboard>
@@ -111,6 +115,7 @@
 #include <QFontDialog>
 #include <QFileInfo>
 #include <QItemSelectionModel>
+#include <QKeyEvent>
 #include <QMessageBox>
 #include <QSaveFile>
 #include <QTableView>
@@ -199,6 +204,9 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
 	local_scripts_->AddScriptChangeListener([this] { RegenerateAutomationMenu(); });
 	global_scripts_listener_ = automation::GlobalScripts().AddScriptChangeListener([this] { RegenerateAutomationMenu(); });
 	RegenerateAutomationMenu();
+	// Aegisub's hotkey::inst: the hotkey file, and the menus show again what it says when it changes
+	hotkeys_changed_ = hotkeys::Inst().AddHotkeyChangeListener([this] { ApplyHotkeys(); });
+	ApplyHotkeys();
 	UpdateUi();
 	statusBar()->showMessage(T("Ready"));
 	// the reason a greyed-out menu entry gives, shown as the mouse passes over it (see eventFilter)
@@ -238,6 +246,82 @@ bool MainWindow::RunMacro(std::string const &name) {
 	FollowSelection();
 	UpdateUi();
 	return true;
+}
+
+// ---- Hotkeys ----
+
+std::string MainWindow::HotkeyCommandFor(QWidget *receiver, std::string const &combo) const {
+	auto const &hk = hotkeys::Inst();
+	auto inside = [receiver](QWidget const *area) {
+		return area && (receiver == area || area->isAncestorOf(receiver));
+	};
+	// The grid looks up its own keys before the window does (base_grid.cpp OnCharHook, a char hook that
+	// comes before the frame's) ...
+	if (inside(grid_)) return std::string(hk.Scan("Subtitle Grid", combo, false));
+	// ... and everything else in the window goes through the window's first (frame_main.cpp OnKeyDown,
+	// "Main Frame", which the file leaves to its Default context), then the box the key went to: the
+	// edit box (subs_edit_box.cpp) or the screen and its seek bar, Aegisub's video display and slider.
+	std::string command(hk.Scan("Main Frame", combo, false));
+	if (!command.empty()) return command;
+	if (inside(edit_box_)) return std::string(hk.Scan("Subtitle Edit Box", combo, false));
+	if (inside(screen_) || inside(seek_)) return std::string(hk.Scan("Screen", combo, false));
+	return {};
+}
+
+bool MainWindow::RunCommand(std::string const &name) {
+	// cmd::call: a command runs only if it may run now (its Validate, here whether the entry is enabled)
+	if (QAction *action = actions_.value(QString::fromStdString(name))) {
+		if (action->isEnabled()) action->trigger();
+		return true;
+	}
+	if (auto it = extra_commands_.find(name); it != extra_commands_.end()) {
+		it->second();
+		return true;
+	}
+	if (FindMacro(name)) {
+		RunMacro(name);
+		return true;
+	}
+	return false;
+}
+
+QStringList MainWindow::HotkeyCommands() const {
+	QStringList names = actions_.keys();
+	for (auto const &extra : extra_commands_) names << QString::fromStdString(extra.first);
+	for (automation::Macro *macro : automation::GlobalScripts().GetMacros()) names << QString::fromStdString(macro->Name());
+	for (automation::Macro *macro : local_scripts_->GetMacros()) names << QString::fromStdString(macro->Name());
+	names.sort();
+	names.removeDuplicates();
+	return names;
+}
+
+QString MainWindow::CommandDescription(std::string const &name) const {
+	const QString help = suble_qt::CommandHelp(name);
+	if (!help.isEmpty()) return help;
+	if (QAction *action = actions_.value(QString::fromStdString(name))) {
+		// the tools say what they do in their tooltips, which Aegisub takes from the same help
+		QString plain = action->text();
+		plain.remove('&');
+		const QString tip = action->toolTip();
+		if (tip != plain && tip + "..." != plain) return tip;
+		return {};
+	}
+	if (automation::Macro *macro = FindMacro(name)) return macro->Help();
+	// Aegisub's CommandNotFound, which its page shows in place of the help
+	return T("'%s' is not a valid command name").replace("%s", QString::fromStdString(name));
+}
+
+void MainWindow::ApplyHotkeys() {
+	// Aegisub's menus show a command's first Default hotkey beside it (menu.cpp,
+	// hotkey::get_hotkey_str_first("Default", ...)). The keys themselves are looked up by eventFilter,
+	// as Aegisub looks them up, so an entry's shortcut only shows: it acts when its own menu is open.
+	auto const &hk = hotkeys::Inst();
+	for (QAction *action : actions_) {
+		action->setShortcutContext(Qt::WidgetShortcut);
+		const std::string_view key = hk.GetHotkey("Default", action->objectName().toStdString());
+		action->setShortcut(key.empty() ? QKeySequence() : hotkeys::ToKeySequence(std::string(key)));
+	}
+	RegenerateAutomationMenu();
 }
 
 void MainWindow::ValidateAutomationMenu(QMenu *menu) {
@@ -318,6 +402,10 @@ void MainWindow::RegenerateAutomationMenu() {
 				action->setData(QString::fromStdString(name));
 				action->setStatusTip(sub.command->Help());
 				action->setCheckable(sub.command->IsToggle());
+				// the hotkey beside it, as every other entry has (Aegisub's automation menu is a menu like those)
+				action->setShortcutContext(Qt::WidgetShortcut);
+				const std::string_view key = hotkeys::Inst().GetHotkey("Default", name);
+				if (!key.empty()) action->setShortcut(hotkeys::ToKeySequence(std::string(key)));
 				connect(action, &QAction::triggered, this, [this, name] { RunMacro(name); });
 			}
 			else {
@@ -354,13 +442,13 @@ QMenu *MainWindow::AddMenu(const QString &title) {
 	return menuBar()->addMenu(title);
 }
 
-QAction *MainWindow::AddAction(QMenu *menu, const QString &name, const QString &text,
-                               const QKeySequence &shortcut, bool enabled) {
+QAction *MainWindow::AddAction(QMenu *menu, const QString &name, const QString &text, bool enabled) {
 	auto *action = new QAction(text, this);
 	action->setObjectName(name);
 	// the picture Aegisub's menu shows beside the entry, which it takes from the command
 	if (const char *icon = suble_qt::MenuIcon(name)) action->setIcon(suble_qt::Icon(icon));
-	if (!shortcut.isEmpty()) action->setShortcut(shortcut);
+	// the help Aegisub's menu shows in the status bar for the entry (the command's StrHelp)
+	action->setStatusTip(suble_qt::CommandHelp(name.toStdString()));
 	action->setEnabled(enabled);
 	if (menu) menu->addAction(action);
 	actions_.insert(name, action);
@@ -371,12 +459,12 @@ void MainWindow::BuildMenus() {
 	using QKS = QKeySequence;
 
 	auto *file = AddMenu(T("&File"));
-	AddAction(file, "subtitle/new", T("&New Subtitles"), QKS::New);
-	AddAction(file, "subtitle/open", T("&Open Subtitles..."), QKS::Open);
+	AddAction(file, "subtitle/new", T("&New Subtitles"));
+	AddAction(file, "subtitle/open", T("&Open Subtitles..."));
 	AddAction(file, "subtitle/open/charset", T("O&pen Subtitles with Charset..."));
 	AddAction(file, "subtitle/open/autosave", T("Open &Autosaved Subtitles..."));
-	AddAction(file, "subtitle/save", T("&Save Subtitles"), QKS::Save);
-	AddAction(file, "subtitle/save/as", T("Save Subtitles &as..."), QKS(Qt::CTRL | Qt::SHIFT | Qt::Key_S));
+	AddAction(file, "subtitle/save", T("&Save Subtitles"));
+	AddAction(file, "subtitle/save/as", T("Save Subtitles &as..."));
 	AddAction(file, "tool/export", T("&Export Subtitles..."));
 	auto *recent = file->addMenu(T("&Recent"));
 	recent->setObjectName("recent/subtitle");
@@ -389,7 +477,7 @@ void MainWindow::BuildMenus() {
 	auto *mode_group = new QActionGroup(this);
 	mode_group->setExclusive(true);
 	for (auto const &entry : {std::pair{"image/mode/link", "&Link the Image(s)"}, std::pair{"image/mode/embed", "&Embed the Image(s)"}}) {
-		QAction *a = AddAction(mode_menu, entry.first, T(entry.second), QKeySequence(), true);
+		QAction *a = AddAction(mode_menu, entry.first, T(entry.second), true);
 		a->setCheckable(true);
 		mode_group->addAction(a);
 	}
@@ -397,21 +485,21 @@ void MainWindow::BuildMenus() {
 	AddAction(file, "tool/font_collector", T("&Fonts Collector..."));
 	file->addSeparator();
 	AddAction(file, "app/new_window", T("New &Window"));
-	auto *exit = AddAction(file, "app/exit", T("E&xit"), QKS(Qt::CTRL | Qt::Key_Q), true);
+	auto *exit = AddAction(file, "app/exit", T("E&xit"), true);
 	connect(exit, &QAction::triggered, this, &QWidget::close);
 
 	auto *edit = AddMenu(T("&Edit"));
-	AddAction(edit, "edit/undo", T("&Undo"), QKS::Undo);
-	AddAction(edit, "edit/redo", T("&Redo"), QKS::Redo);
+	AddAction(edit, "edit/undo", T("&Undo"));
+	AddAction(edit, "edit/redo", T("&Redo"));
 	edit->addSeparator();
-	AddAction(edit, "edit/line/cut", T("Cu&t Lines"), QKS::Cut);
-	AddAction(edit, "edit/line/copy", T("&Copy Lines"), QKS::Copy);
-	AddAction(edit, "edit/line/paste", T("&Paste Lines"), QKS::Paste);
-	AddAction(edit, "edit/line/paste/over", T("Paste Lines &Over..."), QKS(Qt::CTRL | Qt::SHIFT | Qt::Key_V));
+	AddAction(edit, "edit/line/cut", T("Cu&t Lines"));
+	AddAction(edit, "edit/line/copy", T("&Copy Lines"));
+	AddAction(edit, "edit/line/paste", T("&Paste Lines"));
+	AddAction(edit, "edit/line/paste/over", T("Paste Lines &Over..."));
 	edit->addSeparator();
-	AddAction(edit, "subtitle/find", T("&Find..."), QKS::Find);
-	AddAction(edit, "subtitle/find/next", T("Find &Next"), QKS::FindNext);
-	AddAction(edit, "edit/find_replace", T("Find and R&eplace..."), QKS(Qt::CTRL | Qt::Key_H));
+	AddAction(edit, "subtitle/find", T("&Find..."));
+	AddAction(edit, "subtitle/find/next", T("Find &Next"));
+	AddAction(edit, "edit/find_replace", T("Find and R&eplace..."));
 
 	auto *sub = AddMenu(T("&Subtitle"));
 	AddAction(sub, "tool/style/manager", T("&Styles Manager..."));
@@ -423,7 +511,7 @@ void MainWindow::BuildMenus() {
 	AddAction(insert, "subtitle/insert/before", T("&Before Current"));
 	AddAction(insert, "subtitle/insert/after", T("&After Current"));
 	AddAction(sub, "edit/line/duplicate", T("&Duplicate Lines"));
-	AddAction(sub, "edit/line/delete", T("&Delete Lines"), QKS(Qt::CTRL | Qt::Key_Delete));
+	AddAction(sub, "edit/line/delete", T("&Delete Lines"));
 	sub->addSeparator();
 	auto *join = sub->addMenu(T("&Join Lines"));
 	AddAction(join, "edit/line/join/concatenate", T("&Concatenate"));
@@ -443,7 +531,7 @@ void MainWindow::BuildMenus() {
 	}
 	AddAction(sub, "grid/swap", T("S&wap Lines"));
 	AddAction(sub, "tool/line/select", T("Se&lect Lines..."));
-	AddAction(sub, "subtitle/select/all", T("Select &All Lines"), QKS::SelectAll);
+	AddAction(sub, "subtitle/select/all", T("Select &All Lines"));
 
 	auto *screen = AddMenu(T("S&creen"));
 	AddAction(screen, "screen/open", T("&Add Image(s)..."));
@@ -507,7 +595,7 @@ void MainWindow::BuildMenus() {
 		tags_group_->addAction(a);
 	}
 	view->addSeparator();
-	AddAction(view, "app/toggle/toolbar", T("Show &Toolbar"), QKeySequence(), true);
+	AddAction(view, "app/toggle/toolbar", T("Show &Toolbar"), true);
 
 	auto *help = AddMenu(T("&Help"));
 	AddAction(help, "help/contents", T("&Contents"));
@@ -516,7 +604,7 @@ void MainWindow::BuildMenus() {
 	AddAction(help, "help/bugs", T("&Bug Tracker"));
 	help->addSeparator();
 	AddAction(help, "app/updates", T("Check for &Updates..."));
-	AddAction(help, "app/about", T("&About"), QKeySequence(), true);
+	AddAction(help, "app/about", T("&About"), true);
 	AddAction(help, "app/log", T("&Log Window"));
 }
 
@@ -719,7 +807,7 @@ void MainWindow::BuildCentral() {
 	     "visual_vector_clip"},
 	};
 	for (auto const &tool : tools) {
-		auto *a = AddAction(nullptr, tool.name, T(tool.label), tool.key);
+		auto *a = AddAction(nullptr, tool.name, T(tool.label));
 		a->setCheckable(true);
 		a->setEnabled(true);   // these are switches, not commands, so no on() handler enables them
 		a->setToolTip(T(tool.help));
@@ -1174,9 +1262,6 @@ void MainWindow::WireActions() {
 	on("screen/frame/copy", [this] { CopyImageToClipboard(false, false); });
 	on("screen/frame/copy/raw", [this] { CopyImageToClipboard(true, false); });
 	on("screen/frame/copy/subs", [this] { CopyImageToClipboard(false, true); });
-	// Aegisub default hotkeys: video/zoom/in and video/zoom/out.
-	actionByName("screen/zoom/in")->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_Plus));
-	actionByName("screen/zoom/out")->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_Minus));
 	on("edit/line/delete", [this] { doc_.DeleteLines(doc_.Selection()); });
 
 	// Edit > Cut/Copy/Paste Lines (Aegisub edit.cpp): when a text box has the focus they act on its text,
@@ -1277,7 +1362,6 @@ void MainWindow::WireActions() {
 	RefreshRecentMenus();
 	connect(QGuiApplication::clipboard(), &QClipboard::dataChanged, this, [this] { UpdateUi(); });
 
-	edit_box_->on_commit = [this] { NextLineCreate(); };
 	connect(edit_box_, &QPlainTextEdit::textChanged, this, [this] {
 		if (syncing_) return;
 		int row = doc_.ActiveRow();
@@ -1357,13 +1441,12 @@ void MainWindow::WireActions() {
 		SetEditBoxSelection(selection.first + shift, selection.second + shift);
 	};
 	edit_bar_->on_colour = [this](int which) { PickTagColour(which); };
-	// Aegisub's only hotkeys in the edit box besides Enter: Alt+1 to Alt+4 for the four colours
-	for (int i = 0; i < 4; ++i) {
-		auto *shortcut = new QShortcut(QKeySequence(QKeyCombination(Qt::AltModifier,
-		                                                           Qt::Key(Qt::Key_1 + i))), edit_box_);
-		shortcut->setContext(Qt::WidgetShortcut);
-		connect(shortcut, &QShortcut::activated, this, [this, i] { PickTagColour(i); });
-	}
+	// The edit box's own commands, which Aegisub gives no menu entry: the four colours (Alt+1 to Alt+4
+	// there by default) and the tick's (Enter). Their keys come from the hotkey file's Subtitle Edit Box.
+	const char *const colour_commands[] = {"edit/color/primary", "edit/color/secondary", "edit/color/outline",
+	                                       "edit/color/shadow"};
+	for (int i = 0; i < 4; ++i) extra_commands_[colour_commands[i]] = [this, i] { PickTagColour(i); };
+	extra_commands_["grid/line/next/create"] = [this] { NextLineCreate(); };
 	edit_bar_->on_font = [this] { PickTagFont(); };
 	edit_bar_->on_show_original = [this](bool on) { SetShowOriginal(on); };
 	// The row Show Original brings with it (Aegisub's bottom_sizer).
@@ -2353,6 +2436,26 @@ void MainWindow::SyncSelectionFromDocument() {
 }
 
 bool MainWindow::eventFilter(QObject *watched, QEvent *event) {
+	// Aegisub's hotkey::check: a key that goes to this window or the detached screen runs the command the
+	// hotkey file gives it there, before the widget it went to sees it. Qt first asks the widget whether
+	// it wants the key itself (ShortcutOverride); saying yes for it keeps a menu's own shortcut from
+	// acting on it as well, and the key then comes as a key press, which runs the command.
+	if ((event->type() == QEvent::ShortcutOverride || event->type() == QEvent::KeyPress) && watched->isWidgetType()) {
+		auto *receiver = static_cast<QWidget *>(watched);
+		QWidget *window = receiver->window();
+		if (window == this || (detached_screen_ && window == detached_screen_)) {
+			auto *key = static_cast<QKeyEvent *>(event);
+			const std::string combo = hotkeys::KeypressToStr(*key);
+			const std::string command = combo.empty() ? std::string() : HotkeyCommandFor(receiver, combo);
+			if (!command.empty()) {
+				event->accept();
+				if (event->type() == QEvent::KeyPress && !RunCommand(command))
+					QMessageBox::critical(this, T("Invalid command name for hotkey"),
+					                      T("'%s' is not a valid command name").replace("%s", QString::fromStdString(command)));
+				return true;
+			}
+		}
+	}
 	// Aegisub's menus are Windows' own, which tell the window about an entry under the mouse even
 	// when it is greyed out, so its help shows in the status bar: a macro's validation says why it
 	// can't run there ("A video must be loaded to run ASSWipe."). Qt's Windows 11 style passes over
@@ -3676,9 +3779,8 @@ void MainWindow::DetachScreen(bool detach) {
 		// (`SetMinClientSize(old_display->GetClientSize())`).
 		window->resize(screen_block_->size().expandedTo(QSize(480, 360)));
 		// Aegisub's detached window answers to the hotkeys as the main window does (it checks them
-		// itself on every key, and the file's Default context is what it finds). Qt sends a window's
-		// shortcuts to the actions that window holds, so the detached one is given them all.
-		for (QAction *a : actions_) window->addAction(a);
+		// itself on every key, and the file's Default context is what it finds): eventFilter looks up
+		// the keys of both windows.
 		detached_ = window;
 		detached_screen_ = window;
 		connect(window, &QDialog::finished, this, [this] { DetachScreen(false); });
@@ -4130,7 +4232,14 @@ void MainWindow::OpenOptions() {
 		dialog.SetTraceLevel(automation::TraceLevel());
 		dialog.SetAutoreloadMode(automation::AutoreloadMode());
 	}
+	dialog.Hotkeys()->SetCommands(
+	    HotkeyCommands(), [this](std::string const &name) { return CommandDescription(name); },
+	    [this](std::string const &name) {
+		    QAction *action = actions_.value(QString::fromStdString(name));
+		    return action ? action->icon() : QIcon();
+	    });
 	if (dialog.exec() == QDialog::Accepted) {
+		dialog.Hotkeys()->Apply();
 		{
 			QSettings settings;
 			settings.setValue("path/screenshot", dialog.ScreenshotPath());

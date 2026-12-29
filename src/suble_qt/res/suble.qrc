@@ -5,5 +5,8 @@
     <qresource prefix="/suble">
         <file>about.png</file>
         <file>about@2x.png</file>
+        <!-- Aegisub's default_hotkey.json (and its osx/ copy) with Suble's command names -->
+        <file>default_hotkey.json</file>
+        <file>default_hotkey_osx.json</file>
     </qresource>
 </RCC>

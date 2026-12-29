@@ -22,6 +22,8 @@
 #include <QStringList>
 
 #include <functional>
+#include <map>
+#include <libaegisub/signal.h>
 #include <memory>
 #include <optional>
 
@@ -278,6 +280,24 @@ public:
 	/// only when its validation function lets it. Returns false when there is no such macro or it
 	/// may not run now.
 	bool RunMacro(std::string const &name);
+
+	// ---- Hotkeys (Aegisub's hotkey.cpp) ----
+public:
+	/// What the Hotkeys page offers: every command a hotkey can run, menu entries, the edit box's own
+	/// and the macros loaded now.
+	QStringList HotkeyCommands() const;
+	/// The Hotkeys page's description of a command, or why it is not one.
+	QString CommandDescription(std::string const &name) const;
+	/// Aegisub's cmd::call: run a command if it can run now. False if there is no such command.
+	bool RunCommand(std::string const &name);
+private:
+	/// The command the key runs for the widget it went to, as Aegisub's hotkey::check finds it.
+	std::string HotkeyCommandFor(QWidget *receiver, std::string const &combo) const;
+	/// Puts the first Default hotkey of every command beside its menu entry, as Aegisub's menus do.
+	void ApplyHotkeys();
+	std::map<std::string, std::function<void()>> extra_commands_;
+	agi::signal::Connection hotkeys_changed_;
+public:
 	/// Ask each macro entry of a menu whether it may run now, and whether a toggle is on
 	void ValidateAutomationMenu(QMenu *menu);
 
@@ -330,8 +350,8 @@ private:
 	double DetachedFit() const;
 	QTimer *autosave_timer_ = nullptr;
 	QMenu *AddMenu(const QString &title);
-	QAction *AddAction(QMenu *menu, const QString &name, const QString &text,
-	                   const QKeySequence &shortcut = QKeySequence(), bool enabled = false);
+	/// A command's menu entry. Its hotkey is not set here but by ApplyHotkeys, from the hotkey file.
+	QAction *AddAction(QMenu *menu, const QString &name, const QString &text, bool enabled = false);
 	void BuildMenus();
 	void BuildToolBar();
 	static QSize ToolbarIconSize();   ///< Aegisub's "Toolbar Icon Size" for the main toolbar

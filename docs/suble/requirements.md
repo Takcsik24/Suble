@@ -269,8 +269,8 @@ The tools reach past the pages. Aegisub's display is the picture and nothing els
   what it shows, as Aegisub names it "Video: <file name>"; it opens at the size the screen had in the
   main window and can then be made as small as the person likes, which Aegisub has to work around in
   its own way; it is never opened larger than the display it is on; and it carries the program's
-  hotkeys, which Aegisub's does by checking them on every key (Qt gives a window the shortcuts of the
-  actions it holds, so the detached window is given them all). Being detached outlives both the pages
+  hotkeys, which Aegisub's does by checking them on every key (Suble looks them up for both windows
+  alike, section 13). Being detached outlives both the pages
   and the session, as Aegisub keeps it in `Video/Detached/Enabled`: closing the pages puts the screen
   back in the main window but leaves the setting on, opening pages again detaches it by itself
   (`FrameMain::OnVideoOpen`), and the next run of the program starts detached once there is something
@@ -605,7 +605,11 @@ No timecodes exist, so animated tags have no meaning.
 
 All Aegisub preferences kept except audio-related ones.
 
-Page order as in Aegisub, without the audio pages: General, Screen (was Video), Interface, Colours, Backup, Automation, and later Interface > Hotkeys and Advanced.
+Page order as in Aegisub, without the audio pages: General, Screen (was Video), Interface, Colours, Hotkeys, Backup, Automation, and later Advanced.
+
+Hotkeys page (Aegisub's Interface > Hotkeys, `preferences.cpp` `Interface_Hotkeys` with `hotkey_data_view_model.cpp`): a Search box with New, Edit and Delete beside it, and the hotkey file's contexts, each holding its keys in the order of their commands' names, in three columns: Hotkey, Command (with the command's picture) and Description (its help, or "'name' is not a valid command name"). The search keeps the keys whose command or key holds the text, in any case, and opens every context. A key is edited by pressing it -- every key, Tab, Enter and Escape included, becomes the text, in Aegisub's names -- and the edit ends when the focus goes elsewhere; the command is typed, with the command names offered as it goes (macros among them). New adds an empty key under the picked context and edits it; Delete takes the picked key away; a column's head sorts by it. What the page holds becomes the hotkey file on OK, and only if something changed; a key left with neither keys nor a command is dropped.
+
+The hotkeys themselves are Aegisub's (`src/hotkey.cpp`): libaegisub's `agi::hotkey::Hotkey`, read from `?user/hotkey.json` with Suble's own defaults behind it (`src/suble_qt/res/default_hotkey.json`, and the `_osx` copy on a Mac as Aegisub has `libresrc/osx`), in Aegisub's file format and key names ("Ctrl-Shift-S", "KP_Add", "Enter"). The defaults are Aegisub's, for the commands Suble has, under their Suble names; Aegisub's Video context is Screen, as the visual tools' keys are the screen's: A, S, D, F, G, H, J and K, as arch1t3cht's file has them. A key is looked up where Aegisub looks it up: the grid's own context first in the grid, then the window's (the file's Default) wherever the key goes in the main window or the detached screen, and then the edit box's or the screen's for those two (the screen and its seek bar are Aegisub's video display and slider). So a tool's key works on the screen, not while typing in the edit box or in the grid, and Ctrl+Z, Ctrl+C and the other Default keys work everywhere, the text boxes too, as they do in Aegisub. A command runs only if it can run now, as `cmd::call` asks its Validate first; a key whose command is not there (a macro whose script is not loaded) says "'name' is not a valid command name", as Aegisub does. Each menu entry shows its command's first Default key, and its help in the status bar (Aegisub's `STR_HELP`, with the program's own name); the Automation menu's macros show theirs too. The Styling and Translation Assistants keep their own keys for now, which Aegisub has in contexts of their own.
 
 General page: Show main toolbar; Automatically load linked files (Never / Always / Ask — for Suble the linked page images of a project, and the default is Always, not Aegisub's Ask, because the pages are the content); Undo Levels; Recently Used Lists > Files. Not kept: Check for updates on startup (Suble has no updater); Save UI state in subtitles files (Suble saves `.suble` projects, which carry the editor's state in the project itself, and its only ASS output is Export, which — like Aegisub's own AssExporter — writes a copy of the script, and `AssFile`'s copy constructor does not carry ProjectProperties, so no exported script has an `[Aegisub Project Garbage]` section to gate). Toolbar Icon Size, which the main toolbar takes up as soon as it changes, as Aegisub's toolbars do; the Find/Replace limit waits for Find/Replace; the Default styles sub-page waits for new files to take a style catalog.
 
@@ -708,7 +712,8 @@ files, shared with it through `auto4_host.h`, so a script sees exactly what it s
 - **Options > Automation** (Aegisub's page): Base path, Include path, Auto-load path, Trace level
   (0: Fatal to 5: Trace) and Autoreload on Export, with Aegisub's defaults. The autoload folders take
   effect at the next start, as in Aegisub; Autoreload on Export is kept and, as in Aegisub, used nowhere.
-- *Later*: hotkeys for macros, with Interface > Hotkeys (Aegisub gives macros none by default).
+- Hotkeys for macros, in Options > Hotkeys as for any other command: a macro is the command
+  `automation/lua/<script file>/<macro name>`, as in Aegisub, which gives macros none by default.
 
 ### Packages
 

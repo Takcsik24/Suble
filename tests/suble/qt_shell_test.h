@@ -38,6 +38,11 @@
 #include "../../src/suble_qt/grid_delegate.h"
 #include "../../src/suble_qt/syntax_highlighter.h"
 #include "../../src/suble_qt/theme.h"
+#include "../../src/suble_qt/hotkeys.h"
+#include "../../src/suble_qt/hotkeys_page.h"
+#include <libaegisub/hotkey.h>
+#include <QTemporaryDir>
+#include <QTreeWidget>
 
 #include <QDesktopServices>
 #include <QUrl>
@@ -127,6 +132,15 @@ using suble_qt::MainWindow;
 
 
 static QString Plain(QString s) { return s.remove('&'); }
+/// The first key the hotkey file gives a command in a context (Aegisub's get_hotkey_str_first)
+static QString HotkeyOf(const char *context, const char *command) {
+	return QString::fromStdString(std::string(suble_qt::hotkeys::Inst().GetHotkey(context, command)));
+}
+
+static QTemporaryDir &HotkeyFolder() {
+	static QTemporaryDir folder;
+	return folder;
+}
 
 /// A widget's grab() is in device pixels, larger than the widget's own coordinates on a scaled
 /// (high DPI) screen; this is the device-pixel rectangle of a rectangle given in widget coordinates.
@@ -149,6 +163,8 @@ private:
 private Q_SLOTS:
 	void initTestCase() {
 		suble_qt::InitCore();
+		// the hotkeys are read from a file of the tests' own, which starts as Suble's defaults
+		suble_qt::hotkeys::UseFile(HotkeyFolder().filePath("hotkey.json"));
 		QCoreApplication::setOrganizationName("SubleTest");
 		QSettings().clear();
 		QSettings().setValue("screen/fit_widest", false);   // the other tests set their own zoom; one test turns it on
@@ -632,9 +648,10 @@ private Q_SLOTS:
 		// they are switches, not commands: nothing else enables them, so they must come up enabled
 		for (const char *tool : {"visual/standard", "visual/drag", "visual/scale"})
 			QVERIFY2(w.actionByName(tool)->isEnabled(), tool);
-		QCOMPARE(w.actionByName("visual/standard")->shortcut(), QKeySequence("A"));
-		QCOMPARE(w.actionByName("visual/drag")->shortcut(), QKeySequence("S"));
-		QCOMPARE(w.actionByName("visual/scale")->shortcut(), QKeySequence("H"));
+		// Aegisub's Video hotkeys, the screen's here
+		QCOMPARE(HotkeyOf("Screen", "visual/standard"), QString("A"));
+		QCOMPARE(HotkeyOf("Screen", "visual/drag"), QString("S"));
+		QCOMPARE(HotkeyOf("Screen", "visual/scale"), QString("H"));
 		QVERIFY(w.actionByName("visual/position") == nullptr);   // Aegisub has no such tool
 
 		w.screen()->on_double_click(0, QPointF(100, 150));   // Standard: a bubble lands here
@@ -1159,10 +1176,10 @@ private Q_SLOTS:
 		w.document().SetSelection({text}, text);
 
 		// Rotate Z, with Aegisub's own shortcut
-		QCOMPARE(w.actionByName("visual/rotate/z")->shortcut(), QKeySequence("D"));
-		QCOMPARE(w.actionByName("visual/rotate/xy")->shortcut(), QKeySequence("F"));
-		QCOMPARE(w.actionByName("visual/clip")->shortcut(), QKeySequence("J"));
-		QCOMPARE(w.actionByName("visual/vector_clip")->shortcut(), QKeySequence("K"));
+		QCOMPARE(HotkeyOf("Screen", "visual/rotate/z"), QString("D"));
+		QCOMPARE(HotkeyOf("Screen", "visual/rotate/xy"), QString("F"));
+		QCOMPARE(HotkeyOf("Screen", "visual/clip"), QString("J"));
+		QCOMPARE(HotkeyOf("Screen", "visual/vector_clip"), QString("K"));
 		w.actionByName("visual/rotate/z")->setChecked(true);
 		QVERIFY(w.visualTools().CurrentTool() == suble_qt::VisualTools::Tool::RotateZ);
 
@@ -1232,7 +1249,7 @@ private Q_SLOTS:
 		w.document().SetLineText(text, "{\\an5\\pos(400,400)}Perspective");
 		w.document().SetSelection({text}, text);
 
-		QCOMPARE(w.actionByName("visual/perspective")->shortcut(), QKeySequence("G"));
+		QCOMPARE(HotkeyOf("Screen", "visual/perspective"), QString("G"));
 		w.actionByName("visual/perspective")->setChecked(true);
 		QVERIFY(w.visualTools().CurrentTool() == suble_qt::VisualTools::Tool::Perspective);
 
@@ -2328,12 +2345,13 @@ private Q_SLOTS:
 
 		// the font button writes the tags Aegisub's edit/font does, from a font instead of a dialog
 		QCOMPARE(bar->fontButton()->toolTip(), suble_qt::T("Select a font face and size"));
-		// Aegisub's only edit box hotkeys besides Enter: Alt+1 to Alt+4 for the colours
-		QStringList keys;
-		for (QShortcut *shortcut : w.editBox()->findChildren<QShortcut *>())
-			keys << shortcut->key().toString();
-		keys.sort();
-		QCOMPARE(keys, (QStringList{"Alt+1", "Alt+2", "Alt+3", "Alt+4"}));
+		// Aegisub's only edit box hotkeys besides Enter: Alt+1 to Alt+4 for the colours, from the
+		// hotkey file's Subtitle Edit Box
+		QCOMPARE(HotkeyOf("Subtitle Edit Box", "edit/color/primary"), QString("Alt-1"));
+		QCOMPARE(HotkeyOf("Subtitle Edit Box", "edit/color/secondary"), QString("Alt-2"));
+		QCOMPARE(HotkeyOf("Subtitle Edit Box", "edit/color/outline"), QString("Alt-3"));
+		QCOMPARE(HotkeyOf("Subtitle Edit Box", "edit/color/shadow"), QString("Alt-4"));
+		QVERIFY(w.editBox()->findChildren<QShortcut *>().isEmpty());
 	}
 
 	void editBarShowOriginalKeepsTheLineAsItWas() {
@@ -2986,8 +3004,8 @@ private Q_SLOTS:
 		w.actionByName("screen/reset_pan")->trigger();
 		QCOMPARE(w.screen()->Scale(), 2.0);
 		// Aegisub's zoom hotkeys: Ctrl+KP_Add and Ctrl+KP_Subtract
-		QCOMPARE(w.actionByName("screen/zoom/in")->shortcut(), QKeySequence(Qt::CTRL | Qt::Key_Plus));
-		QCOMPARE(w.actionByName("screen/zoom/out")->shortcut(), QKeySequence(Qt::CTRL | Qt::Key_Minus));
+		QCOMPARE(w.actionByName("screen/zoom/in")->shortcut(), QKeySequence(QKeyCombination(Qt::ControlModifier | Qt::KeypadModifier, Qt::Key_Plus)));
+		QCOMPARE(w.actionByName("screen/zoom/out")->shortcut(), QKeySequence(QKeyCombination(Qt::ControlModifier | Qt::KeypadModifier, Qt::Key_Minus)));
 		// The window zoom goes up to 1000%
 		box->setEditText("1000%");
 		QTest::keyClick(box->lineEdit(), Qt::Key_Return);
@@ -3250,7 +3268,7 @@ private Q_SLOTS:
 		QStringList page_titles;
 		for (int i = 0; i < d.findChild<QListWidget *>("optionsPages")->count(); ++i)
 			page_titles << d.findChild<QListWidget *>("optionsPages")->item(i)->text();
-		QCOMPARE(page_titles, (QStringList{"General", "Screen", "Interface", "Colors", "Backup", "Automation"}));
+		QCOMPARE(page_titles, (QStringList{"General", "Screen", "Interface", "Colors", "Hotkeys", "Backup", "Automation"}));
 		QCOMPARE(d.DefaultZoomIndex(), 3);   // 50%
 		QCOMPARE(d.WheelAction(0), 7);   // plain wheel scrolls the pages
 		QCOMPARE(d.WheelAction(1), 2);   // Ctrl zooms, as in Aegisub
@@ -3668,7 +3686,7 @@ private Q_SLOTS:
 		QStringList pages;
 		auto *list = d.findChild<QListWidget *>("optionsPages");
 		for (int i = 0; i < list->count(); ++i) pages << list->item(i)->text();
-		QCOMPARE(pages, (QStringList{"General", "Screen", "Interface", "Colors", "Backup", "Automation"}));
+		QCOMPARE(pages, (QStringList{"General", "Screen", "Interface", "Colors", "Hotkeys", "Backup", "Automation"}));
 		// Aegisub's syntax and grid colours are all there, with its own values
 		QCOMPARE(d.Colour("Subtitle/Syntax/Tags"), QColor(90, 90, 90));
 		QCOMPARE(d.Colour("Subtitle Grid/Header"), QColor(165, 207, 231));
@@ -6281,15 +6299,16 @@ private Q_SLOTS:
 		QVERIFY(window->windowTitle().startsWith("Screen: "));
 		QVERIFY(w.windowTitle().startsWith(window->windowTitle().mid(8)));
 		// and its hotkeys answer there too, which Qt does by the window's own list of actions
-		QVERIFY(window->actions().contains(w.actionByName("visual/perspective")));
-		QVERIFY(window->actions().contains(w.actionByName("subtitle/save")));
+		// (Aegisub's checks them on every key): the screen's own on the screen, the Default ones anywhere
 		QVERIFY(QTest::qWaitForWindowExposed(window));
-		window->activateWindow();
-		if (QTest::qWaitForWindowActive(window)) {   // a key only reaches the window the desktop gives it to
-			QTest::keyClick(window, Qt::Key_G);
-			QApplication::processEvents();
-			QVERIFY(w.actionByName("visual/perspective")->isChecked());
-		}
+		QTest::keyClick(w.screen(), Qt::Key_G);
+		QVERIFY(w.actionByName("visual/perspective")->isChecked());
+		QTest::keyClick(w.screen(), Qt::Key_A);
+		QVERIFY(w.actionByName("visual/standard")->isChecked());
+		const std::string before = w.document().Line(0)->Text.get();
+		w.document().SetLineText(0, "changed in the main window");
+		QTest::keyClick(window, Qt::Key_Z, Qt::ControlModifier);
+		QCOMPARE(w.document().Line(0)->Text.get(), before);
 		// and it can be made smaller than the screen inside it asks for, as Aegisub's can
 		window->resize(120, 90);
 		QApplication::processEvents();
@@ -7880,6 +7899,199 @@ end)
 		d.findChild<QCheckBox *>("backupEnable")->setChecked(false);
 		QVERIFY(!d.findChild<QPushButton *>("backupPathOpen")->isEnabled());
 		QDesktopServices::unsetUrlHandler("file");
+	}
+
+	void hotkeyNamesAreAegisubs() {
+		// Aegisub's keypress_to_str and the names its hotkey.json uses
+		using suble_qt::hotkeys::KeypressToStr;
+		using suble_qt::hotkeys::ToKeySequence;
+		auto str = [](int key, Qt::KeyboardModifiers mods) {
+			QKeyEvent event(QEvent::KeyPress, key, mods);
+			return QString::fromStdString(KeypressToStr(event));
+		};
+		QCOMPARE(str(Qt::Key_S, Qt::ControlModifier | Qt::ShiftModifier), QString("Ctrl-Shift-S"));
+		QCOMPARE(str(Qt::Key_O, Qt::AltModifier), QString("Alt-O"));
+		QCOMPARE(str(Qt::Key_1, Qt::AltModifier), QString("Alt-1"));
+		QCOMPARE(str(Qt::Key_A, Qt::NoModifier), QString("A"));
+		QCOMPARE(str(Qt::Key_F2, Qt::NoModifier), QString("F2"));
+		QCOMPARE(str(Qt::Key_Return, Qt::NoModifier), QString("Enter"));
+		QCOMPARE(str(Qt::Key_Enter, Qt::KeypadModifier), QString("KP_Enter"));
+		QCOMPARE(str(Qt::Key_Plus, Qt::ControlModifier | Qt::KeypadModifier), QString("Ctrl-KP_Add"));
+		QCOMPARE(str(Qt::Key_2, Qt::KeypadModifier), QString("KP_2"));
+		QCOMPARE(str(Qt::Key_Minus, Qt::ControlModifier), QString("Ctrl--"));
+		QCOMPARE(str(Qt::Key_Delete, Qt::ControlModifier), QString("Ctrl-Delete"));
+		QCOMPARE(str(Qt::Key_Space, Qt::NoModifier), QString("Space"));
+		QCOMPARE(str(Qt::Key_PageDown, Qt::NoModifier), QString("PageDown"));
+		// and back, for the menus
+		QCOMPARE(ToKeySequence("Ctrl-Shift-S"), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_S));
+		QCOMPARE(ToKeySequence("Ctrl--"), QKeySequence(Qt::CTRL | Qt::Key_Minus));
+		QCOMPARE(ToKeySequence("F2"), QKeySequence(Qt::Key_F2));
+		QCOMPARE(ToKeySequence("Enter"), QKeySequence(Qt::Key_Return));
+		QCOMPARE(ToKeySequence("Ctrl-KP_Add"), QKeySequence(QKeyCombination(Qt::ControlModifier | Qt::KeypadModifier, Qt::Key_Plus)));
+		QCOMPARE(ToKeySequence("Ctrl-Delete"), QKeySequence(Qt::CTRL | Qt::Key_Delete));
+		QVERIFY(ToKeySequence("Ctrl-NoSuchKey").isEmpty());
+	}
+
+	void hotkeysRunWhereAegisubLooksThemUp() {
+		QTemporaryDir dir;
+		MainWindow w;
+		w.resize(1200, 800);
+		w.show();
+		QVERIFY(QTest::qWaitForWindowExposed(&w));
+		QVERIFY(w.OpenFile(WriteAss(dir)));
+		QVERIFY(w.OpenImages(WriteImages(dir, 1, 400, 600)));
+		// the menus show each command's first Default hotkey, and its help in the status bar
+		QCOMPARE(w.actionByName("subtitle/save")->shortcut(), QKeySequence(Qt::CTRL | Qt::Key_S));
+		QCOMPARE(w.actionByName("app/options")->shortcut(), QKeySequence(Qt::ALT | Qt::Key_O));
+		QCOMPARE(w.actionByName("edit/redo")->shortcut(), QKeySequence(Qt::CTRL | Qt::Key_Y));
+		QVERIFY(w.actionByName("subtitle/select/all")->shortcut().isEmpty());   // the grid's, not the menu's
+		QCOMPARE(w.actionByName("subtitle/save")->statusTip(), QString("Save the current subtitles"));
+		QCOMPARE(w.CommandDescription("edit/undo"), QString("Undo last action"));
+		QCOMPARE(w.CommandDescription("visual/drag"), QString("Drag subtitles"));
+		QCOMPARE(w.CommandDescription("no/such"), QString("'no/such' is not a valid command name"));
+		QVERIFY(w.HotkeyCommands().contains("grid/line/next/create"));
+		QVERIFY(w.HotkeyCommands().contains("subtitle/save"));
+
+		// the screen's keys on the screen (Aegisub's Video context, its display's)...
+		QTest::keyClick(w.screen(), Qt::Key_S);
+		QVERIFY(w.actionByName("visual/drag")->isChecked());
+		// ... and not in the grid, which has its own (Subtitle Grid), Select All among them
+		QTest::keyClick(w.grid(), Qt::Key_D);
+		QVERIFY(w.actionByName("visual/drag")->isChecked());
+		w.document().SetSelection({0}, 0);
+		QTest::keyClick(w.grid(), Qt::Key_A, Qt::ControlModifier);
+		QCOMPARE(w.document().Selection().size(), size_t(2));
+		// Enter in the edit box moves to the next line (grid/line/next/create, Subtitle Edit Box)
+		w.document().SetSelection({0}, 0);
+		w.editBox()->setFocus();
+		QTest::keyClick(w.editBox(), Qt::Key_Return);
+		QCOMPARE(w.document().ActiveRow(), 1);
+		// typing a tool's key there types it
+		QTest::keyClick(w.editBox(), Qt::Key_K);
+		QVERIFY(w.actionByName("visual/drag")->isChecked());
+		QVERIFY(w.editBox()->toPlainText().contains('k', Qt::CaseInsensitive));
+		// the Default keys work wherever the key goes, the edit box too: Ctrl+Z undoes the typing
+		const QString typed = w.editBox()->toPlainText();
+		QTest::keyClick(w.editBox(), Qt::Key_Z, Qt::ControlModifier);
+		QVERIFY(w.editBox()->toPlainText() != typed);
+		// once: the menu's own shortcut does not act on the key as well
+		w.document().SetLineText(0, "one");
+		w.document().SetLineText(0, "two");
+		QTest::keyClick(w.grid(), Qt::Key_Z, Qt::ControlModifier);
+		QCOMPARE(QString::fromStdString(w.document().Line(0)->Text.get()), QString("one"));
+	}
+
+	void hotkeysPageEditsTheHotkeyFile() {
+		using namespace suble_qt;
+		QTemporaryDir dir;
+		QDir(dir.path()).mkpath("autoload");
+		QVERIFY(QFile::copy(QStringLiteral(SUBLE_SOURCE_ROOT "/tests/suble/automation/shout.lua"), dir.filePath("autoload/shout.lua")));
+		// back to Suble's defaults afterwards, once the window is gone
+		auto restore = qScopeGuard([] {
+			QFile::remove(HotkeyFolder().filePath("hotkey.json"));
+			hotkeys::UseFile(HotkeyFolder().filePath("hotkey.json"));
+			Autoload(QString());
+		});
+		Autoload(dir.filePath("autoload"));
+		MainWindow w;
+		w.resize(1200, 800);
+		w.show();
+		QVERIFY(QTest::qWaitForWindowExposed(&w));
+		QVERIFY(w.OpenFile(WriteAss(dir)));
+		QString shout;
+		for (QString const &name : w.HotkeyCommands())
+			if (name.startsWith("automation/lua/") && name.endsWith("/Shout")) shout = name;
+		QVERIFY(!shout.isEmpty());
+
+		// Options > Hotkeys, after Colors, as Aegisub's Interface > Hotkeys
+		OptionsDialog d(240);
+		HotkeysPage *page = d.Hotkeys();
+		QVERIFY(page);
+		page->SetCommands(w.HotkeyCommands(), [&w](std::string const &name) { return w.CommandDescription(name); },
+		                  [&w](std::string const &name) {
+			                  QAction *a = w.actionByName(QString::fromStdString(name));
+			                  return a ? a->icon() : QIcon();
+		                  });
+		QTreeWidget *tree = page->tree();
+		QCOMPARE(tree->headerItem()->text(0), QString("Hotkey"));
+		QCOMPARE(tree->headerItem()->text(1), QString("Command"));
+		QCOMPARE(tree->headerItem()->text(2), QString("Description"));
+		QCOMPARE(page->search()->placeholderText(), QString("Search"));
+		QVERIFY(page->findChild<QPushButton *>("hotkeyNew"));
+		QVERIFY(page->findChild<QPushButton *>("hotkeyEdit"));
+		QVERIFY(page->findChild<QPushButton *>("hotkeyDelete"));
+		QStringList contexts;
+		for (int i = 0; i < tree->topLevelItemCount(); ++i) contexts << tree->topLevelItem(i)->text(0);
+		QCOMPARE(contexts, (QStringList{"Default", "Screen", "Subtitle Edit Box", "Subtitle Grid"}));
+		QTreeWidgetItem *defaults = tree->topLevelItem(0);
+		QTreeWidgetItem *undo = nullptr;
+		for (int i = 0; i < defaults->childCount(); ++i)
+			if (defaults->child(i)->text(1) == "edit/undo") undo = defaults->child(i);
+		QVERIFY(undo);
+		QCOMPARE(undo->text(0), QString("Ctrl-Z"));
+		QCOMPARE(undo->text(2), QString("Undo last action"));
+
+		// the search keeps what names it, by command or by key
+		page->search()->setText("UNDO");
+		int shown = 0;
+		for (int i = 0; i < defaults->childCount(); ++i) shown += defaults->child(i)->isHidden() ? 0 : 1;
+		QCOMPARE(shown, 1);
+		QVERIFY(defaults->isExpanded());
+		page->search()->setText("ctrl-shift");
+		QVERIFY(undo->isHidden());
+		page->search()->clear();
+		QVERIFY(!undo->isHidden());
+
+		// the key editor takes the key as it is pressed
+		tree->setCurrentItem(undo);
+		page->Edit();
+		auto *key_edit = tree->findChild<QLineEdit *>("hotkeyKeyEdit");
+		QVERIFY(key_edit);
+		QTest::keyClick(key_edit, Qt::Key_Z, Qt::ControlModifier | Qt::AltModifier);
+		QCOMPARE(key_edit->text(), QString("Ctrl-Alt-Z"));
+		QTest::keyClick(key_edit, Qt::Key_Escape);   // Escape is a key too, not the end of the edit
+		QCOMPARE(key_edit->text(), QString("Escape"));
+		QTest::keyClick(key_edit, Qt::Key_Z, Qt::ControlModifier);
+		tree->setFocus();   // the edit ends as the focus goes
+		QApplication::processEvents();
+		QCOMPARE(undo->text(0), QString("Ctrl-Z"));
+
+		// New: a key of its own for the macro, under the context picked
+		tree->setCurrentItem(defaults);
+		QTreeWidgetItem *added = page->New();
+		QVERIFY(added);
+		QCOMPARE(added->parent(), defaults);
+		QVERIFY(tree->findChild<QLineEdit *>("hotkeyKeyEdit"));
+		tree->setFocus();
+		QApplication::processEvents();
+		added->setText(0, "Ctrl-Shift-U");
+		added->setText(1, shout);
+		QCOMPARE(added->text(2), QString("Make the selected lines loud"));
+		// and Delete takes one away
+		QTreeWidgetItem *redo = nullptr;
+		for (int i = 0; i < defaults->childCount(); ++i)
+			if (defaults->child(i)->text(1) == "edit/redo") redo = defaults->child(i);
+		QVERIFY(redo);
+		tree->setCurrentItem(redo);
+		page->Delete();
+		page->Apply();
+
+		// the hotkey file has it, and so do the menus and the keys
+		QFile file(HotkeyFolder().filePath("hotkey.json"));
+		QVERIFY(file.open(QIODevice::ReadOnly));
+		const QByteArray saved = file.readAll();
+		QVERIFY(saved.contains("Ctrl-Shift-U"));
+		QVERIFY(!saved.contains("edit/redo"));
+		QVERIFY(w.actionByName("edit/redo")->shortcut().isEmpty());
+		QAction *entry = nullptr;
+		for (QMenu *m : w.findChildren<QMenu *>())
+			for (QAction *a : m->actions())
+				if (a->data().toString() == shout) entry = a;
+		QVERIFY(entry);
+		QCOMPARE(entry->shortcut(), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_U));
+		w.document().SetSelection({0}, 0);
+		QTest::keyClick(w.grid(), Qt::Key_U, Qt::ControlModifier | Qt::ShiftModifier);
+		QCOMPARE(QString::fromStdString(w.document().Line(0)->Text.get()), QString("HELLO"));
 	}
 
 	void automationGreyedOutMacrosSayWhy() {

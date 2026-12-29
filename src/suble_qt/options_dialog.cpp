@@ -1,5 +1,7 @@
 #include "options_dialog.h"
 
+#include "hotkeys_page.h"
+
 #include "icons.h"
 
 #include "colours.h"
@@ -121,7 +123,8 @@ OptionsDialog::OptionsDialog(int scroll_step, bool soft_line_break, QWidget *par
 	pages->setObjectName("optionsPages");
 	pages->setMaximumWidth(160);
 	auto *stack = new QStackedWidget;
-	// Aegisub's page order, without the audio pages: General, Video (Screen here), Interface, Backup.
+	// Aegisub's page order, without the audio pages: General, Video (Screen here), Interface with its
+	// Colors and Hotkeys, Backup.
 	auto add_page = [&](const char *title, QWidget *page) {
 		pages->addItem(T(title));
 		stack->addWidget(page);
@@ -130,6 +133,9 @@ OptionsDialog::OptionsDialog(int scroll_step, bool soft_line_break, QWidget *par
 	add_page("Screen", BuildScreenPage(scroll_step));
 	add_page("Interface", BuildInterfacePage(soft_line_break));
 	add_page("Colors", BuildColoursPage());
+	// Aegisub's Interface > Hotkeys, after Colors as there
+	hotkeys_page_ = new HotkeysPage;
+	add_page("Hotkeys", hotkeys_page_);
 	add_page("Backup", BuildBackupPage());
 	add_page("Automation", BuildAutomationPage());
 	pages->setCurrentRow(0);

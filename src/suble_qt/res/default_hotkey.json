@@ -1,0 +1,111 @@
+{
+	"Default" : {
+		"app/exit" : [
+			"Ctrl-Q"
+		],
+		"app/options" : [
+			"Alt-O"
+		],
+		"edit/find_replace" : [
+			"Ctrl-H"
+		],
+		"edit/line/copy" : [
+			"Ctrl-C"
+		],
+		"edit/line/cut" : [
+			"Ctrl-X"
+		],
+		"edit/line/delete" : [
+			"Ctrl-Delete"
+		],
+		"edit/line/paste" : [
+			"Ctrl-V"
+		],
+		"edit/line/paste/over" : [
+			"Ctrl-Shift-V"
+		],
+		"edit/redo" : [
+			"Ctrl-Y"
+		],
+		"edit/undo" : [
+			"Ctrl-Z"
+		],
+		"help/contents" : [
+			"F1"
+		],
+		"screen/zoom/in" : [
+			"Ctrl-KP_Add"
+		],
+		"screen/zoom/out" : [
+			"Ctrl-KP_Subtract"
+		],
+		"subtitle/find" : [
+			"Ctrl-F"
+		],
+		"subtitle/find/next" : [
+			"F3"
+		],
+		"subtitle/new" : [
+			"Ctrl-N"
+		],
+		"subtitle/open" : [
+			"Ctrl-O"
+		],
+		"subtitle/save" : [
+			"Ctrl-S",
+			"F2"
+		],
+		"subtitle/save/as" : [
+			"Ctrl-Shift-S"
+		]
+	},
+	"Screen" : {
+		"visual/clip" : [
+			"J"
+		],
+		"visual/drag" : [
+			"S"
+		],
+		"visual/perspective" : [
+			"G"
+		],
+		"visual/rotate/xy" : [
+			"F"
+		],
+		"visual/rotate/z" : [
+			"D"
+		],
+		"visual/scale" : [
+			"H"
+		],
+		"visual/standard" : [
+			"A"
+		],
+		"visual/vector_clip" : [
+			"K"
+		]
+	},
+	"Subtitle Edit Box" : {
+		"edit/color/outline" : [
+			"Alt-3"
+		],
+		"edit/color/primary" : [
+			"Alt-1"
+		],
+		"edit/color/secondary" : [
+			"Alt-2"
+		],
+		"edit/color/shadow" : [
+			"Alt-4"
+		],
+		"grid/line/next/create" : [
+			"Enter",
+			"KP_Enter"
+		]
+	},
+	"Subtitle Grid" : {
+		"subtitle/select/all" : [
+			"Ctrl-A"
+		]
+	}
+}

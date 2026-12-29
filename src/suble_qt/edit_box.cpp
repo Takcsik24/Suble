@@ -147,7 +147,9 @@ void EditBox::keyPressEvent(QKeyEvent *event) {
 	if (key == Qt::Key_Return || key == Qt::Key_Enter) {
 		const auto mods = event->modifiers() & (Qt::ShiftModifier | Qt::ControlModifier);
 		if (mods == Qt::ShiftModifier) insertPlainText(soft_line_break ? QStringLiteral("\\n") : QStringLiteral("\\N"));
-		else if (mods == 0 && on_commit) on_commit();
+		// Enter alone moves to the next line, which is the hotkey file's grid/line/next/create (Subtitle
+		// Edit Box) and is run before the box sees the key; without that hotkey it does nothing, as a line
+		// takes no line break of its own.
 		event->accept();
 		return;
 	}

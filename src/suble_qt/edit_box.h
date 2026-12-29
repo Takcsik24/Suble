@@ -25,9 +25,6 @@ public:
 	void SetKaraokeTemplate(bool on);
 	SyntaxHighlighter *highlighter() const { return highlighter_; }
 
-	/// Called on a plain Enter (the main window moves to the next line).
-	std::function<void()> on_commit;
-
 	/// Called with pasted text first; true when it was ASS "Dialogue:" lines and was pasted as lines (Aegisub try_paste_lines).
 	std::function<bool(QString const&)> on_paste_lines;
 
