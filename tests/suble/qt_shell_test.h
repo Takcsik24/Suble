@@ -5256,7 +5256,7 @@ private Q_SLOTS:
 	void bubbleRowStopsFlipFlopping() {
 		// The owner's AppImage: in a narrow detached screen the bar under the picture flipped between one
 		// line and two, the desktop answering each change of height with a width on the other side of
-		// the line. Flipping that fast is a loop, not someone resizing: after two flips in a moment the
+		// the line. Flipping that fast is a loop, not someone resizing: after three flips in a moment the
 		// row holds, and it follows the width again once that really moves.
 		QSettings().setValue("screen/detached/enabled", false);
 		QTemporaryDir dir;
@@ -5280,15 +5280,16 @@ private Q_SLOTS:
 		window->resize(900, window->height());
 		settle();
 		QVERIFY(!split());
-		// the desktop's back and forth, faster than anyone drags
+		// the desktop's back and forth, faster than anyone drags: three flips go through (a zoom step on
+		// Windows can take two), and then the row holds
 		int flips = 0;
 		bool was = split();
-		for (int i = 0; i < 8; ++i) {
+		for (int i = 0; i < 12; ++i) {
 			window->resize(i % 2 ? 900 : 520, window->height());
 			settle();
 			if (split() != was) { ++flips; was = split(); }
 		}
-		QVERIFY2(flips <= 2, qPrintable(QString("the row flipped %1 times").arg(flips)));
+		QVERIFY2(flips <= 3, qPrintable(QString("the row flipped %1 times").arg(flips)));
 
 		// a width that really moves is followed again, in either direction
 		QTest::qWait(700);
