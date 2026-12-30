@@ -7961,6 +7961,20 @@ end)
 		w.document().SetSelection({0}, 0);
 		QTest::keyClick(w.grid(), Qt::Key_A, Qt::ControlModifier);
 		QCOMPARE(w.document().Selection().size(), size_t(2));
+		// Aegisub's grid commands that have only their keys: a line up and down, the next and previous line
+		w.document().SetSelection({0}, 0);
+		QTest::keyClick(w.grid(), Qt::Key_Down, Qt::AltModifier);
+		QCOMPARE(QString::fromStdString(w.document().Line(1)->Text.get()), QString("Hello"));
+		QCOMPARE(w.document().ActiveRow(), 1);
+		QCOMPARE(w.document().Selection(), std::vector<int>{1});
+		QTest::keyClick(w.grid(), Qt::Key_Up, Qt::AltModifier);
+		QCOMPARE(QString::fromStdString(w.document().Line(0)->Text.get()), QString("Hello"));
+		QCOMPARE(w.document().ActiveRow(), 0);
+		QTest::keyClick(w.grid(), Qt::Key_2, Qt::ControlModifier | Qt::KeypadModifier);
+		QCOMPARE(w.document().ActiveRow(), 1);
+		QTest::keyClick(w.grid(), Qt::Key_8, Qt::ControlModifier | Qt::KeypadModifier);
+		QCOMPARE(w.document().ActiveRow(), 0);
+		QCOMPARE(w.CommandDescription("grid/move/up"), QString("Move the selected lines up one row"));
 		// Enter in the edit box moves to the next line (grid/line/next/create, Subtitle Edit Box)
 		w.document().SetSelection({0}, 0);
 		w.editBox()->setFocus();

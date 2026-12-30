@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <memory>
+#include <set>
 #include <vector>
 
 #include <boost/algorithm/string/trim.hpp>
@@ -208,6 +209,50 @@ bool JoinConcatenate(Document &doc) {
 	doc.Commit("join lines", DocumentChange::Kind::LineStructure);
 	const int row = doc.RowOf(first);
 	doc.SetSelection({row}, row);
+	return true;
+}
+
+namespace {
+// Aegisub's move_one (command/grid.cpp)
+template<class T, class U>
+bool move_one(T begin, T end, U const& to_move, bool swap) {
+	size_t move_count = 0;
+	auto prev = end;
+	for (auto it = begin; it != end; ++it) {
+		auto cur = &*it;
+		if (!to_move.count(cur))
+			prev = it;
+		else if (prev != end) {
+			it->swap_nodes(*prev);
+			if (swap)
+				std::swap(prev, it);
+			else
+				prev = it;
+			if (++move_count == to_move.size())
+				break;
+		}
+	}
+
+	return move_count > 0;
+}
+}
+
+bool MoveLines(Document &doc, bool down) {
+	std::set<AssDialogue *> selected;
+	for (int row : doc.Selection())
+		if (AssDialogue *line = doc.Line(row)) selected.insert(line);
+	if (selected.empty()) return false;
+	AssDialogue *active = doc.ActiveRow() >= 0 ? doc.Line(doc.ActiveRow()) : nullptr;
+	auto &events = doc.Edit().Events;
+	const bool moved = down ? move_one(events.rbegin(), events.rend(), selected, true)
+	                        : move_one(events.begin(), events.end(), selected, false);
+	if (!moved) return false;
+	doc.Commit("move lines", DocumentChange::Kind::LineStructure);
+	// the same lines stay selected, wherever they went
+	std::vector<int> rows;
+	for (AssDialogue *line : selected) rows.push_back(doc.RowOf(line));
+	std::sort(rows.begin(), rows.end());
+	doc.SetSelection(rows, active ? doc.RowOf(active) : rows.front());
 	return true;
 }
 

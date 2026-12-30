@@ -1447,6 +1447,19 @@ void MainWindow::WireActions() {
 	                                       "edit/color/shadow"};
 	for (int i = 0; i < 4; ++i) extra_commands_[colour_commands[i]] = [this, i] { PickTagColour(i); };
 	extra_commands_["grid/line/next/create"] = [this] { NextLineCreate(); };
+	// Aegisub's grid commands with no menu entry, for their hotkeys: the next and previous line
+	// (SelectionController::NextLine and PrevLine, which pick that line alone) and moving the selected
+	// lines a row up or down
+	extra_commands_["grid/line/next"] = [this] {
+		const int row = doc_.ActiveRow();
+		if (row >= 0 && row + 1 < doc_.LineCount()) doc_.SetSelection({row + 1}, row + 1);
+	};
+	extra_commands_["grid/line/prev"] = [this] {
+		const int row = doc_.ActiveRow();
+		if (row > 0) doc_.SetSelection({row - 1}, row - 1);
+	};
+	extra_commands_["grid/move/up"] = [this] { suble::MoveLines(doc_, false); };
+	extra_commands_["grid/move/down"] = [this] { suble::MoveLines(doc_, true); };
 	edit_bar_->on_font = [this] { PickTagFont(); };
 	edit_bar_->on_show_original = [this](bool on) { SetShowOriginal(on); };
 	// The row Show Original brings with it (Aegisub's bottom_sizer).

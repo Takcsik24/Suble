@@ -30,6 +30,18 @@
 		"edit/undo" : [
 			"Ctrl-Z"
 		],
+		"grid/line/next" : [
+			"Ctrl-KP_2"
+		],
+		"grid/line/prev" : [
+			"Ctrl-KP_8"
+		],
+		"grid/move/down" : [
+			"Alt-Down"
+		],
+		"grid/move/up" : [
+			"Alt-Up"
+		],
 		"help/contents" : [
 			"F1"
 		],

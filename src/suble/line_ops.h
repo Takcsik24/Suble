@@ -35,5 +35,8 @@ bool DuplicateLines(Document &doc);
 bool JoinConcatenate(Document &doc);
 /// "Swap Lines": exactly two selected lines trade places.
 bool SwapLines(Document &doc);
+/// Aegisub's grid/move/up and grid/move/down (no menu entry, Alt+Up and Alt+Down by default): each selected
+/// line trades places with the unselected line above (below) it, and they stay selected. False when none moved.
+bool MoveLines(Document &doc, bool down);
 
 }
