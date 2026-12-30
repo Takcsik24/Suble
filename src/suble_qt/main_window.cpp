@@ -132,6 +132,11 @@
 namespace suble_qt {
 
 namespace {
+/// The help of a button on the screen's tool bars, which its tooltip shows with its keys
+constexpr const char *kToolHelp = "suble_tool_help";
+}
+
+namespace {
 // Aegisub's grid wheel (base_grid.cpp): 3 rows per notch, a page minus 2 rows with Shift.
 class GridView : public QTableView {
 public:
@@ -300,11 +305,7 @@ QString MainWindow::CommandDescription(std::string const &name) const {
 	if (!help.isEmpty()) return help;
 	if (QAction *action = actions_.value(QString::fromStdString(name))) {
 		// the tools say what they do in their tooltips, which Aegisub takes from the same help
-		QString plain = action->text();
-		plain.remove('&');
-		const QString tip = action->toolTip();
-		if (tip != plain && tip + "..." != plain) return tip;
-		return {};
+		return action->property(kToolHelp).toString();
 	}
 	if (automation::Macro *macro = FindMacro(name)) return macro->Help();
 	// Aegisub's CommandNotFound, which its page shows in place of the help
@@ -320,6 +321,15 @@ void MainWindow::ApplyHotkeys() {
 		action->setShortcutContext(Qt::WidgetShortcut);
 		const std::string_view key = hk.GetHotkey("Default", action->objectName().toStdString());
 		action->setShortcut(key.empty() ? QKeySequence() : hotkeys::ToKeySequence(std::string(key)));
+		// the screen's tool bars: the help and the keys the Screen context gives the command, as
+		// Aegisub's Command::GetTooltip("Video") makes them ("Drag subtitles (S)")
+		const QString help = action->property(kToolHelp).toString();
+		if (!help.isEmpty()) {
+			QStringList keys;
+			for (std::string const &k : hk.GetHotkeys("Screen", action->objectName().toStdString()))
+				keys << QString::fromStdString(k);
+			action->setToolTip(keys.isEmpty() ? help : help + " (" + keys.join('/') + ")");
+		}
 	}
 	RegenerateAutomationMenu();
 }
@@ -810,7 +820,7 @@ void MainWindow::BuildCentral() {
 		auto *a = AddAction(nullptr, tool.name, T(tool.label));
 		a->setCheckable(true);
 		a->setEnabled(true);   // these are switches, not commands, so no on() handler enables them
-		a->setToolTip(T(tool.help));
+		a->setProperty(kToolHelp, T(tool.help));   // the tooltip, with its keys (ApplyHotkeys)
 		a->setIcon(suble_qt::Icon(tool.icon));
 		visual_group_->addAction(a);
 		visual_tools_->addAction(a);
@@ -844,7 +854,7 @@ void MainWindow::BuildCentral() {
 		auto *a = AddAction(nullptr, entry.name, T(entry.label));
 		a->setCheckable(true);
 		a->setEnabled(true);
-		a->setToolTip(T(entry.help));
+		a->setProperty(kToolHelp, T(entry.help));
 		a->setIcon(suble_qt::Icon(entry.icon));
 		clip_group_->addAction(a);
 		clip_bar_->addAction(a);
@@ -877,7 +887,8 @@ void MainWindow::BuildCentral() {
 		auto *a = AddAction(nullptr, entry.name, T(entry.label));
 		a->setCheckable(entry.check);
 		a->setEnabled(true);
-		a->setToolTip(T(entry.help));
+		if (QString(entry.name) == "visual/persp/orgmode") a->setToolTip(T(entry.help));   // its mode's, below
+		else a->setProperty(kToolHelp, T(entry.help));
 		a->setIcon(suble_qt::Icon(entry.icon));
 		persp_bar_->addAction(a);
 	}

@@ -7952,6 +7952,11 @@ end)
 		QCOMPARE(w.actionByName("subtitle/save")->statusTip(), QString("Save the current subtitles"));
 		QCOMPARE(w.CommandDescription("edit/undo"), QString("Undo last action"));
 		QCOMPARE(w.CommandDescription("visual/drag"), QString("Drag subtitles"));
+		// the tools' tooltips carry their keys, as Aegisub's GetTooltip("Video") makes them
+		QCOMPARE(w.actionByName("visual/drag")->toolTip(), QString("Drag subtitles (S)"));
+		QCOMPARE(w.actionByName("visual/perspective")->toolTip(),
+		         QString("Rotate and shear subtitles to make them fit a given quad's perspective (G)"));
+		QCOMPARE(w.actionByName("visual/vclip/line")->toolTip(), QString("Appends a line"));   // no key by default
 		QCOMPARE(w.CommandDescription("no/such"), QString("'no/such' is not a valid command name"));
 		QVERIFY(w.HotkeyCommands().contains("grid/line/next/create"));
 		QVERIFY(w.HotkeyCommands().contains("subtitle/save"));
