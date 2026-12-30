@@ -1458,6 +1458,24 @@ void MainWindow::WireActions() {
 		const int row = doc_.ActiveRow();
 		if (row > 0) doc_.SetSelection({row - 1}, row - 1);
 	};
+	// the Styling and Translation Assistants' own commands, which do something while one is open
+	auto styling = [this](auto act) {
+		return [this, act] {
+			if (auto *dialog = dynamic_cast<StylingAssistantDialog *>(styling_assistant_.data()); dialog && dialog->isVisible()) act(dialog);
+		};
+	};
+	extra_commands_["tool/styling_assistant/commit"] = styling([](StylingAssistantDialog *d) { d->Commit(true); });
+	extra_commands_["tool/styling_assistant/preview"] = styling([](StylingAssistantDialog *d) { d->Commit(false); });
+	auto translation = [this](auto act) {
+		return [this, act] {
+			if (auto *dialog = dynamic_cast<TranslationAssistantDialog *>(translation_assistant_.data()); dialog && dialog->isVisible()) act(dialog);
+		};
+	};
+	extra_commands_["tool/translation_assistant/commit"] = translation([](TranslationAssistantDialog *d) { d->Commit(true); });
+	extra_commands_["tool/translation_assistant/preview"] = translation([](TranslationAssistantDialog *d) { d->Commit(false); });
+	extra_commands_["tool/translation_assistant/next"] = translation([](TranslationAssistantDialog *d) { d->NextBlock(); });
+	extra_commands_["tool/translation_assistant/prev"] = translation([](TranslationAssistantDialog *d) { d->PrevBlock(); });
+	extra_commands_["tool/translation_assistant/insert_original"] = translation([](TranslationAssistantDialog *d) { d->InsertOriginal(); });
 	extra_commands_["grid/move/up"] = [this] { suble::MoveLines(doc_, false); };
 	extra_commands_["grid/move/down"] = [this] { suble::MoveLines(doc_, true); };
 	edit_bar_->on_font = [this] { PickTagFont(); };
@@ -3929,6 +3947,7 @@ QDialog *MainWindow::StylingAssistant() {
 	auto *dialog = new StylingAssistantDialog(doc_, this);
 	dialog->setAttribute(Qt::WA_DeleteOnClose);
 	dialog->on_show_line = [this](int row) { ShowLine(row); };
+	dialog->run_command = [this](std::string const &name) { return RunCommand(name); };
 	styling_assistant_ = dialog;
 	dialog->show();
 	return dialog;
@@ -3943,6 +3962,7 @@ QDialog *MainWindow::TranslationAssistant() {
 	auto *dialog = new TranslationAssistantDialog(doc_, this);
 	dialog->setAttribute(Qt::WA_DeleteOnClose);
 	dialog->on_show_line = [this](int row) { ShowLine(row); };
+	dialog->run_command = [this](std::string const &name) { return RunCommand(name); };
 	if (!dialog->HasWork()) {
 		// Aegisub says so instead of opening an empty assistant
 		QMessageBox::information(this, T("Translation Assistant"), T("There is nothing to translate in the file."));

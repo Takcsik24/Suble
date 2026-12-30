@@ -6448,11 +6448,15 @@ private Q_SLOTS:
 		a->styleEdit()->setText("Nothing");
 		QTest::keyClick(a, Qt::Key_F8);
 		QVERIFY(QString::fromStdString(doc.ScriptText()).contains(",Shout,,0,0,0,,Hello"));
-		// the arrows step through the lines
-		QTest::keyClick(a, Qt::Key_Down);
+		// Page Down and Page Up step through the lines (the hotkey file's Styling Assistant context)
+		QTest::keyClick(a, Qt::Key_PageDown);
 		QCOMPARE(doc.ActiveRow(), 1);
-		QTest::keyClick(a, Qt::Key_Up);
+		QTest::keyClick(a, Qt::Key_PageUp);
 		QCOMPARE(doc.ActiveRow(), 0);
+		// and the Keys box says so, from the same file
+		QStringList shown;
+		for (QLabel *label : a->findChildren<QLabel *>()) shown << label->text();
+		QVERIFY(shown.contains("PageUp") && shown.contains("PageDown") && shown.contains("F8") && shown.contains("Enter"));
 		// clicking a style applies it, double-clicking also steps on
 		Q_EMIT a->styleList()->itemClicked(a->styleList()->item(0));
 		QCOMPARE(doc.ActiveRow(), 0);
@@ -6527,13 +6531,13 @@ private Q_SLOTS:
 		QCOMPARE(LineText(doc, 0), before);
 		QCOMPARE(t->translation()->toPlainText(), QString("x\\N"));
 		QVERIFY(!t->translation()->toPlainText().contains('\n'));
-		// the up arrow goes back to the first block
-		QTest::keyClick(t, Qt::Key_Up);
+		// Page Up goes back to the first block (the hotkey file's Translation Assistant context)
+		QTest::keyClick(t, Qt::Key_PageUp);
 		QCOMPARE(t->BlockText(), QString("ketto"));
 		// at the end it says there is no more to translate
 		QStringList said;
 		t->on_message = [&](QString const &m) { said << m; };
-		QTest::keyClick(t, Qt::Key_Down);
+		QTest::keyClick(t, Qt::Key_PageDown);
 		t->translation()->setPlainText("last");
 		QTest::keyClick(t, Qt::Key_Return);
 		QCOMPARE(said.size(), 1);
@@ -8036,7 +8040,8 @@ end)
 		QVERIFY(page->findChild<QPushButton *>("hotkeyDelete"));
 		QStringList contexts;
 		for (int i = 0; i < tree->topLevelItemCount(); ++i) contexts << tree->topLevelItem(i)->text(0);
-		QCOMPARE(contexts, (QStringList{"Default", "Screen", "Subtitle Edit Box", "Subtitle Grid"}));
+		QCOMPARE(contexts, (QStringList{"Default", "Screen", "Styling Assistant", "Subtitle Edit Box", "Subtitle Grid",
+		                                "Translation Assistant"}));
 		QTreeWidgetItem *defaults = tree->topLevelItem(0);
 		QTreeWidgetItem *undo = nullptr;
 		for (int i = 0; i < defaults->childCount(); ++i)

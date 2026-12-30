@@ -1,5 +1,7 @@
 #include "styling_assistant_dialog.h"
 
+#include "hotkeys.h"
+
 #include "icons.h"
 
 #include "i18n.h"
@@ -15,6 +17,8 @@
 #include <QGroupBox>
 #include <QDialogButtonBox>
 #include <QKeyEvent>
+
+#include <libaegisub/hotkey.h>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
@@ -56,13 +60,20 @@ StylingAssistantDialog::StylingAssistantDialog(suble::Document &doc, QWidget *pa
 	// Aegisub lists the keys of the Styling Assistant context next to what they do
 	auto *keys_box = new QGroupBox(T("Keys"), this);
 	auto *keys = new QGridLayout;
-	static const char *const kKeys[][2] = {{"Accept changes", "Enter"}, {"Preview changes", "F8"},
-	                                       {"Previous line", "Up"}, {"Next line", "Down"},
-	                                       {"Click on list", "Select style"}};
-	for (int i = 0; i < 5; ++i) {
-		keys->addWidget(new QLabel(T(kKeys[i][0]), keys_box), i, 0);
-		keys->addWidget(new QLabel(T(kKeys[i][1]), keys_box), i, 1);
+	// (add_hotkey: each command's first key there, as the hotkey file has it). Its Play video and Play
+	// audio are not here, as Suble plays neither.
+	static const char *const kKeys[][2] = {{"Accept changes", "tool/styling_assistant/commit"},
+	                                       {"Preview changes", "tool/styling_assistant/preview"},
+	                                       {"Previous line", "grid/line/prev"}, {"Next line", "grid/line/next"}};
+	int row = 0;
+	for (auto const &key : kKeys) {
+		keys->addWidget(new QLabel(T(key[0]), keys_box), row, 0);
+		keys->addWidget(new QLabel(QString::fromStdString(std::string(
+		                               hotkeys::Inst().GetHotkey("Styling Assistant", key[1]))), keys_box), row, 1);
+		++row;
 	}
+	keys->addWidget(new QLabel(T("Click on list"), keys_box), row, 0);
+	keys->addWidget(new QLabel(T("Select style"), keys_box), row, 1);
 	// Aegisub seeks the video to the line; Suble shows the page the line is on
 	follow_ = new QCheckBox(T("&Go to the page of the line"), keys_box);
 	follow_->setObjectName("followLine");
@@ -190,24 +201,16 @@ void StylingAssistantDialog::GoToLine(int delta) {
 }
 
 bool StylingAssistantDialog::HandleKey(QKeyEvent *event) {
-	// Aegisub's "Styling Assistant" keys, with the arrows in place of Page Up and Page Down
-	switch (event->key()) {
-	case Qt::Key_Return:
-	case Qt::Key_Enter:
-		Commit(true);
-		return true;
-	case Qt::Key_F8:
-		Commit(false);
-		return true;
-	case Qt::Key_Up:
-		GoToLine(-1);
-		return true;
-	case Qt::Key_Down:
-		GoToLine(1);
-		return true;
-	default:
-		return false;
-	}
+	// Aegisub's OnCharHook: hotkey::check("Styling Assistant"), which falls back on the Default keys
+	const std::string combo = hotkeys::KeypressToStr(*event);
+	const std::string command(hotkeys::Inst().Scan("Styling Assistant", combo, false));
+	if (command.empty()) return false;
+	if (command == "tool/styling_assistant/commit") Commit(true);
+	else if (command == "tool/styling_assistant/preview") Commit(false);
+	else if (command == "grid/line/next") GoToLine(1);
+	else if (command == "grid/line/prev") GoToLine(-1);
+	else return run_command && run_command(command);
+	return true;
 }
 
 bool StylingAssistantDialog::eventFilter(QObject *watched, QEvent *event) {

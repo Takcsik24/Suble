@@ -1,5 +1,7 @@
 #include "translation_assistant_dialog.h"
 
+#include "hotkeys.h"
+
 #include "icons.h"
 
 #include "i18n.h"
@@ -15,6 +17,8 @@
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QKeyEvent>
+
+#include <libaegisub/hotkey.h>
 #include <QLabel>
 #include <QMessageBox>
 #include <QPlainTextEdit>
@@ -60,13 +64,22 @@ TranslationAssistantDialog::TranslationAssistantDialog(suble::Document &doc, QWi
 
 	auto *keys_box = new QGroupBox(T("Keys"), this);
 	auto *keys = new QGridLayout;
-	static const char *const kKeys[][2] = {{"Accept changes", "Enter"}, {"Preview changes", "F8"},
-	                                       {"Previous line", "Up"}, {"Next line", "Down"},
-	                                       {"Insert original", "Insert"}, {"Insert a line break (\\N)", "Shift+Enter"}};
-	for (int i = 0; i < 6; ++i) {
-		keys->addWidget(new QLabel(T(kKeys[i][0]), keys_box), i, 0);
-		keys->addWidget(new QLabel(T(kKeys[i][1]), keys_box), i, 1);
+	// Aegisub's add_hotkey: each command's first key in the hotkey file's Translation Assistant context
+	static const char *const kKeys[][2] = {{"Accept changes", "tool/translation_assistant/commit"},
+	                                       {"Preview changes", "tool/translation_assistant/preview"},
+	                                       {"Previous line", "tool/translation_assistant/prev"},
+	                                       {"Next line", "tool/translation_assistant/next"},
+	                                       {"Insert original", "tool/translation_assistant/insert_original"}};
+	int row = 0;
+	for (auto const &key : kKeys) {
+		keys->addWidget(new QLabel(T(key[0]), keys_box), row, 0);
+		keys->addWidget(new QLabel(QString::fromStdString(std::string(
+		                               hotkeys::Inst().GetHotkey("Translation Assistant", key[1]))), keys_box), row, 1);
+		++row;
 	}
+	// Suble's own, as a line here is one line of text
+	keys->addWidget(new QLabel(T("Insert a line break (\\N)"), keys_box), row, 0);
+	keys->addWidget(new QLabel(T("Shift+Enter"), keys_box), row, 1);
 	// Aegisub's "Enable preview" seeks the video to the line; Suble shows the page the line is on
 	preview_ = new QCheckBox(T("Enable &preview"), keys_box);
 	preview_->setObjectName("enablePreview");
@@ -235,33 +248,25 @@ void TranslationAssistantDialog::Finish(QString const &message) {
 }
 
 bool TranslationAssistantDialog::HandleKey(QKeyEvent *event) {
-	// Aegisub's "Translation Assistant" keys, with the arrows in place of Page Up and Page Down;
-	// Shift+Enter makes a new line in the translation
-	switch (event->key()) {
-	case Qt::Key_Return:
-	case Qt::Key_Enter:
-		// Enter always accepts the changes; Shift+Enter puts a line break into the translation
-		if (event->modifiers() & Qt::ShiftModifier)
+	// Aegisub's OnKeyDown: hotkey::check("Translation Assistant"), which falls back on the Default keys
+	const std::string combo = hotkeys::KeypressToStr(*event);
+	const std::string command(hotkeys::Inst().Scan("Translation Assistant", combo, false));
+	if (command.empty()) {
+		// Shift+Enter makes a new line in the translation
+		if ((event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) &&
+		    event->modifiers() == Qt::ShiftModifier) {
 			translation_->insertPlainText("\\N");
-		else
-			Commit(true);
-		return true;
-	case Qt::Key_F8:
-		Commit(false);
-		return true;
-	case Qt::Key_Up:
-		PrevBlock();
-		return true;
-	case Qt::Key_Down:
-		NextBlock();
-		return true;
-	case Qt::Key_Insert:
-		if (event->modifiers() != Qt::NoModifier) return false;
-		InsertOriginal();
-		return true;
-	default:
+			return true;
+		}
 		return false;
 	}
+	if (command == "tool/translation_assistant/commit") Commit(true);
+	else if (command == "tool/translation_assistant/preview") Commit(false);
+	else if (command == "tool/translation_assistant/next") NextBlock();
+	else if (command == "tool/translation_assistant/prev") PrevBlock();
+	else if (command == "tool/translation_assistant/insert_original") InsertOriginal();
+	else return run_command && run_command(command);
+	return true;
 }
 
 bool TranslationAssistantDialog::eventFilter(QObject *watched, QEvent *event) {

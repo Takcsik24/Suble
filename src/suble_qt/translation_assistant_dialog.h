@@ -4,6 +4,7 @@
 #include <QDialog>
 #include <QString>
 #include <functional>
+#include <string>
 #include <memory>
 #include <vector>
 
@@ -45,6 +46,9 @@ public:
 
 	/// Show this line on the screen; the main window sets it.
 	std::function<void(int row)> on_show_line;
+	/// Runs a command the hotkey file gives a key here that is not the dialog's own (Aegisub's hotkey::check
+	/// falls back on the Default keys); the main window sets it. False if there is no such command.
+	std::function<bool(std::string const &)> run_command;
 	/// "No more lines to translate." and the like; the default shows a message box.
 	std::function<void(QString const &)> on_message;
 
