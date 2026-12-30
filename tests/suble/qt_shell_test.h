@@ -521,7 +521,12 @@ private Q_SLOTS:
 		QCOMPARE(w.document().LineCount(), lines + 2);
 		QTest::keyClick(w.editBox(), Qt::Key_Z, Qt::ControlModifier);
 		QCOMPARE(w.document().LineCount(), lines + 1);
+		// redo is Ctrl+Y, Cmd+Shift+Z on a Mac (Aegisub's osx hotkey file)
+#ifdef Q_OS_MACOS
+		QTest::keyClick(w.editBox(), Qt::Key_Z, Qt::ControlModifier | Qt::ShiftModifier);
+#else
 		QTest::keyClick(w.editBox(), Qt::Key_Y, Qt::ControlModifier);
+#endif
 		QCOMPARE(w.document().LineCount(), lines + 2);
 	}
 
@@ -1513,10 +1518,14 @@ private Q_SLOTS:
 			QCOMPARE(menu_of(QString("grid/sort/") + what + "/selected"), suble_qt::T("&Subtitle"));
 		}
 		// Aegisub's keys for them
-		QCOMPARE(w.actionByName("subtitle/find")->shortcut(), QKeySequence::Find);
-		QCOMPARE(w.actionByName("subtitle/find/next")->shortcut(), QKeySequence::FindNext);
-		QCOMPARE(w.actionByName("edit/find_replace")->shortcut(),
-		         QKeySequence(Qt::CTRL | Qt::Key_H));
+		QCOMPARE(w.actionByName("subtitle/find")->shortcut(), QKeySequence(Qt::CTRL | Qt::Key_F));
+#ifdef Q_OS_MACOS   // Aegisub's osx hotkey file
+		QCOMPARE(w.actionByName("subtitle/find/next")->shortcut(), QKeySequence(Qt::CTRL | Qt::Key_G));
+		QCOMPARE(w.actionByName("edit/find_replace")->shortcut(), QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_F));
+#else
+		QCOMPARE(w.actionByName("subtitle/find/next")->shortcut(), QKeySequence(Qt::Key_F3));
+		QCOMPARE(w.actionByName("edit/find_replace")->shortcut(), QKeySequence(Qt::CTRL | Qt::Key_H));
+#endif
 	}
 
 	// Sorting the lines, over the file or over what is picked (Aegisub's grid sort commands).
@@ -4185,9 +4194,13 @@ private Q_SLOTS:
 		QVERIFY(act("edit/line/join/concatenate")->isEnabled());
 		QVERIFY(act("grid/swap")->isEnabled());
 		// Aegisub default hotkeys
-		QCOMPARE(act("edit/line/copy")->shortcut(), QKeySequence(QKeySequence::Copy));
+		QCOMPARE(act("edit/line/copy")->shortcut(), QKeySequence(Qt::CTRL | Qt::Key_C));
 		QCOMPARE(act("edit/line/paste/over")->shortcut(), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_V));
+#ifdef Q_OS_MACOS   // Aegisub's osx hotkey file
+		QCOMPARE(act("edit/line/delete")->shortcut(), QKeySequence(Qt::CTRL | Qt::Key_Backspace));
+#else
 		QCOMPARE(act("edit/line/delete")->shortcut(), QKeySequence(Qt::CTRL | Qt::Key_Delete));
+#endif
 
 		// copy -> clipboard text is the ASS lines; paste inserts them before the active line
 		w.grid()->setFocus();
@@ -7946,8 +7959,13 @@ end)
 		QVERIFY(w.OpenImages(WriteImages(dir, 1, 400, 600)));
 		// the menus show each command's first Default hotkey, and its help in the status bar
 		QCOMPARE(w.actionByName("subtitle/save")->shortcut(), QKeySequence(Qt::CTRL | Qt::Key_S));
+#ifdef Q_OS_MACOS   // Aegisub's osx hotkey file gives Options no key (the application menu has it there)
+		QVERIFY(w.actionByName("app/options")->shortcut().isEmpty());
+		QCOMPARE(w.actionByName("edit/redo")->shortcut(), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Z));
+#else
 		QCOMPARE(w.actionByName("app/options")->shortcut(), QKeySequence(Qt::ALT | Qt::Key_O));
 		QCOMPARE(w.actionByName("edit/redo")->shortcut(), QKeySequence(Qt::CTRL | Qt::Key_Y));
+#endif
 		QVERIFY(w.actionByName("subtitle/select/all")->shortcut().isEmpty());   // the grid's, not the menu's
 		QCOMPARE(w.actionByName("subtitle/save")->statusTip(), QString("Save the current subtitles"));
 		QCOMPARE(w.CommandDescription("edit/undo"), QString("Undo last action"));
